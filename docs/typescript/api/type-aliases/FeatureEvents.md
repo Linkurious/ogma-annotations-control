@@ -271,6 +271,37 @@ The annotation selected
 
 ---
 
+### unlink()
+
+```ts
+unlink: (evt) => void;
+```
+
+Event trigerred when a comment connector is unlinked because its target
+(node, edge) was removed and `onTargetRemoved` resolved to `'detach'`.
+Not fired when the comment is deleted instead.
+
+#### Parameters
+
+##### evt
+
+Contains the arrow (already unlinked) and the removed link,
+whose `side` tells which end got freed
+
+###### arrow
+
+[`Arrow`](../interfaces/Arrow.md)
+
+###### link
+
+[`Link`](../interfaces/Link.md)
+
+#### Returns
+
+`void`
+
+---
+
 ### unselect()
 
 ```ts

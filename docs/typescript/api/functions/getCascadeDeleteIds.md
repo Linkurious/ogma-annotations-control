@@ -1,7 +1,7 @@
 # Function: getCascadeDeleteIds()
 
 ```ts
-function getCascadeDeleteIds(features, id, canDetach): Set<Id>;
+function getCascadeDeleteIds(features, id, shouldDelete): Set<Id>;
 ```
 
 Ids that removing `id` should take with it: `id` itself, plus every arrow
@@ -23,7 +23,7 @@ The full feature map (pre-deletion)
 
 The id being removed
 
-### canDetach
+### shouldDelete
 
 (`comment`) => `boolean`
 

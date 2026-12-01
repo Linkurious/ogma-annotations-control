@@ -1326,6 +1326,22 @@ minArrowHeight: number;
 minReadableFontSize: number;
 ```
 
+##### onTargetRemoved()?
+
+```ts
+optional onTargetRemoved: (comment) => TargetRemovedAction;
+```
+
+###### Parameters
+
+###### comment
+
+[`Comment`](../interfaces/Comment.md)
+
+###### Returns
+
+[`TargetRemovedAction`](../type-aliases/TargetRemovedAction.md)
+
 ##### sendButtonIcon
 
 ```ts
