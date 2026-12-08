@@ -928,7 +928,7 @@ describe("Comments", () => {
     // Grow the box across several lines - well past one auto-grow step.
     for (let i = 0; i < 4; i++) {
       await session.page.keyboard.type(`line ${i}`);
-      await session.page.keyboard.press("Enter");
+      await session.page.keyboard.press("Shift+Enter");
     }
 
     const after = await readLiveEndpoint();
@@ -945,7 +945,7 @@ describe("Comments", () => {
     expect(moved).toBeGreaterThan(10);
   }, 10000);
 
-  it("should send on Cmd/Ctrl+Enter, and keep plain Enter as a newline", async () => {
+  it("should send on Enter, and insert a newline with Shift+Enter", async () => {
     const pos = await session.page.evaluate(() => {
       editor.enableCommentDrawing({
         offsetX: 50,
@@ -957,10 +957,10 @@ describe("Comments", () => {
     await drawComment(session, pos);
 
     await session.page.keyboard.type("line1");
-    await session.page.keyboard.press("Enter");
+    await session.page.keyboard.press("Shift+Enter");
     await session.page.keyboard.type("line2");
 
-    // Plain Enter must not have sent - still editing, both lines present.
+    // Shift+Enter must not have sent - still editing, both lines present.
     const midEdit = await session.page.evaluate(() => ({
       hasTextarea: !!document.querySelector("textarea"),
       value: document.querySelector("textarea")?.value
@@ -968,15 +968,7 @@ describe("Comments", () => {
     expect(midEdit.hasTextarea).toBe(true);
     expect(midEdit.value).toBe("line1\nline2");
 
-    // Cmd+Enter (Mac) / Ctrl+Enter (Windows/Linux) - the modifier that
-    // actually reaches the page depends on the OS Playwright runs on, so
-    // press both; whichever one is native is what a real user would send.
-    await session.page.keyboard.down("Meta");
     await session.page.keyboard.press("Enter");
-    await session.page.keyboard.up("Meta");
-    await session.page.keyboard.down("Control");
-    await session.page.keyboard.press("Enter");
-    await session.page.keyboard.up("Control");
 
     const afterSend = await session.page.evaluate(() => {
       const comment = editor
@@ -989,6 +981,51 @@ describe("Comments", () => {
     });
     expect(afterSend.hasTextarea).toBe(false);
     expect(afterSend.content).toBe("line1\nline2");
+  }, 10000);
+
+  it("should not send on Enter during IME composition", async () => {
+    const pos = await session.page.evaluate(() => {
+      editor.enableCommentDrawing({
+        offsetX: 50,
+        offsetY: -50,
+        ...demoStyles.comment
+      });
+      return screenToPage({ x: 0, y: -50 });
+    });
+    await drawComment(session, pos, "draft");
+
+    const composingEnter = await session.page.evaluate(() => {
+      const textarea = document.querySelector("textarea")!;
+      const event = new KeyboardEvent("keydown", {
+        key: "Enter",
+        isComposing: true,
+        bubbles: true,
+        cancelable: true
+      });
+      textarea.dispatchEvent(event);
+      return {
+        defaultPrevented: event.defaultPrevented,
+        focused: document.activeElement === textarea,
+        value: textarea.value
+      };
+    });
+    expect(composingEnter).toEqual({
+      defaultPrevented: false,
+      focused: true,
+      value: "draft"
+    });
+
+    await session.page.keyboard.press("Enter");
+    const afterSend = await session.page.evaluate(() => ({
+      hasTextarea: !!document.querySelector("textarea"),
+      content: (
+        editor
+          .getAnnotations()
+          .features.find((f) => f.properties.type === "comment")
+          ?.properties as { content?: string }
+      )?.content
+    }));
+    expect(afterSend).toEqual({ hasTextarea: false, content: "draft" });
   }, 10000);
 
   it("should place a clicked comment at its offset in screen pixels, at any zoom", async () => {

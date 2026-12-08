@@ -334,7 +334,7 @@ export class TextArea {
   };
   private onKeydown = (evt: KeyboardEvent) => {
     // Send on Enter (unless Shift is held for a newline)
-    if (evt.key === "Enter") {
+    if (evt.key === "Enter" && !evt.isComposing) {
       if (evt.shiftKey) {
         return; // Allow Shift+Enter to insert a newline without sending
       }
