@@ -543,6 +543,8 @@ export class TextHandler extends Handler<Text | Comment, Handle> {
   protected onClick = (
     evt: ClientMouseEvent & { target?: EventTarget | null }
   ) => {
+    console.log(evt.target?.nodeName);
+    console.log(typeof evt.target);
     // A click on a URL inside the content should open the link, not select or
     // edit the annotation. Let native anchor navigation proceed untouched.
     // (Synthetic calls from handleMouseUp pass no target and fall through.)
@@ -577,7 +579,11 @@ export class TextHandler extends Handler<Text | Comment, Handle> {
       this.justActivated = false;
       return;
     }
-    if (annotation && (isText(annotation) || isComment(annotation))) {
+    if (
+      annotation &&
+      evt.target?.nodeName === "CANVAS" &&
+      (isText(annotation) || isComment(annotation))
+    ) {
       this.startEditingText();
     }
   };
