@@ -250,7 +250,9 @@ export class TextArea {
     editorStyle.borderRadius = `${(borderRadius || 0) * effectiveScale}px`;
     editorStyle.padding = `${scaledPadding}px`;
     editorStyle.transformOrigin = "center";
-    editorStyle.transform = `rotate(${this.store.getState().rotation}rad)`;
+    const rotation = this.store.getState().rotation;
+    console.log(rotation);
+    this.layer.element.style.transform = `rotate(${rotation}rad)`;
 
     // Add shadow for comments (matching SVG shadow)
     if (annotation.properties.type === "comment") {
@@ -331,18 +333,13 @@ export class TextArea {
     evt.stopPropagation();
   };
   private onKeydown = (evt: KeyboardEvent) => {
-    // Cmd+Enter (Mac) / Ctrl+Enter (Windows/Linux) sends, mirroring the
-    // send button - plain Enter still inserts a newline, since comments
-    // are multi-line. Only meaningful where a send button actually exists
-    // (comments with showSendButton) and there's content to send - matches
-    // the button's own disabled-when-empty guard.
-    if (
-      (evt.metaKey || evt.ctrlKey) &&
-      evt.key === "Enter" &&
-      this.sendButton &&
-      !this.sendButton.disabled
-    ) {
+    // Send on Enter (unless Shift is held for a newline)
+    if (evt.key === "Enter") {
+      if (evt.shiftKey) {
+        return; // Allow Shift+Enter to insert a newline without sending
+      }
       evt.preventDefault();
+      // Commit changes and close editor
       this.send();
     }
     evt.stopPropagation();
@@ -456,7 +453,6 @@ export class TextArea {
 
   // Shared by the send button's click and the Cmd/Ctrl+Enter shortcut.
   private send() {
-    this.updateContent();
     // Commit changes and close editor
     this.textarea.blur();
     this.onSendHandler();
