@@ -77,7 +77,7 @@ export class CommentDrawingHandler extends Handler<Comment, never> {
     const arrow = createArrow(x, y, x, y, {
       ...defaultArrowStyle,
       head: "arrow",
-      ...this.arrowStyle?.style
+      ...this.arrowStyle
     });
 
     this.store.getState().batchUpdate(() => {
