@@ -250,9 +250,7 @@ export class TextArea {
     editorStyle.borderRadius = `${(borderRadius || 0) * effectiveScale}px`;
     editorStyle.padding = `${scaledPadding}px`;
     editorStyle.transformOrigin = "center";
-    const rotation = this.store.getState().rotation;
-    console.log(rotation);
-    this.layer.element.style.transform = `rotate(${rotation}rad)`;
+    editorStyle.transform = `rotate(${this.store.getState().rotation}rad)`;
 
     // Add shadow for comments (matching SVG shadow)
     if (annotation.properties.type === "comment") {
