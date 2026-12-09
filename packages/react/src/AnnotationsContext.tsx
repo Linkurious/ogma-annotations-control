@@ -2,7 +2,7 @@ import {
   AnnotationCollection,
   AnnotationFeature,
   ArrowStyles,
-  ArrowProperties,
+  CommentArrowStyle,
   TextStyle,
   Control as AnnotationsEditor,
   Annotation,
@@ -190,7 +190,7 @@ export const AnnotationsContextProvider = ({
             offsetX?: number;
             offsetY?: number;
             commentStyle?: Partial<Comment["properties"]>;
-            arrowStyle?: Partial<ArrowProperties>;
+            arrowStyle?: CommentArrowStyle;
           }) => editor?.enableCommentDrawing(options)
         } as IAnnotationsContext
       }

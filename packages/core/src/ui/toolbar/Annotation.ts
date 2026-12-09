@@ -8,9 +8,9 @@ import {
 } from "../../constants";
 import type {
   Arrow,
-  ArrowProperties,
   Box,
   CommentProps,
+  CommentArrowStyle,
   Polygon,
   Text
 } from "../../types";
@@ -73,7 +73,7 @@ export interface AnnotationToolbarStyles {
     offsetX?: number;
     offsetY?: number;
     commentStyle?: Partial<CommentProps>;
-    arrowStyle?: Partial<ArrowProperties>;
+    arrowStyle?: CommentArrowStyle;
   };
   stickyNote?: Partial<Text["properties"]["style"]>;
 }

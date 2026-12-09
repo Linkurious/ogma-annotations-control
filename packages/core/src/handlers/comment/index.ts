@@ -11,7 +11,7 @@ import {
   TARGET_TYPES
 } from "../../constants";
 import { Store } from "../../store";
-import { Comment, Id, ArrowProperties, isArrow } from "../../types";
+import { Comment, CommentArrowStyle, Id, isArrow } from "../../types";
 import {
   Arrow,
   createArrow,
@@ -35,7 +35,7 @@ export class CommentDrawingHandler extends Handler<Comment, never> {
   private links: Links;
   private snapping: Snapping;
   private arrowHandler: ArrowHandler;
-  private arrowStyle?: Partial<ArrowProperties>;
+  private arrowStyle?: CommentArrowStyle;
   private offsetX: number;
   private offsetY: number;
   private comment: Comment;
@@ -52,7 +52,7 @@ export class CommentDrawingHandler extends Handler<Comment, never> {
     options?: {
       offsetX?: number;
       offsetY?: number;
-      arrowStyle?: Partial<ArrowProperties>;
+      arrowStyle?: CommentArrowStyle;
     }
   ) {
     super(ogma, store);
@@ -74,10 +74,17 @@ export class CommentDrawingHandler extends Handler<Comment, never> {
     this.startY = y;
 
     // Create arrow with the desired style
+    const {
+      style,
+      type: _type,
+      link: _link,
+      ...flatStyle
+    } = this.arrowStyle ?? {};
     const arrow = createArrow(x, y, x, y, {
       ...defaultArrowStyle,
       head: "arrow",
-      ...this.arrowStyle?.style
+      ...style,
+      ...flatStyle
     });
 
     this.store.getState().batchUpdate(() => {

@@ -40,9 +40,9 @@ import {
   Annotation,
   AnnotationCollection,
   Arrow,
-  ArrowProperties,
   Box,
   Comment,
+  CommentArrowStyle,
   CommentProps,
   ControllerOptions,
   FeatureEvents,
@@ -592,7 +592,7 @@ export class Control extends EventEmitter<FeatureEvents> {
    * @param options.offsetX Manual X offset for comment placement, in screen pixels from the click, independent of zoom (overrides smart positioning)
    * @param options.offsetY Manual Y offset for comment placement, in screen pixels from the click, independent of zoom (overrides smart positioning)
    * @param options.commentStyle Style options for the comment box
-   * @param options.arrowStyle Style options for the arrow
+   * @param options.arrowStyle Arrow styles; the legacy `{ style: ... }` form is also accepted
    * @returns this for chaining
    * @see startComment for low-level programmatic control
    */
@@ -601,7 +601,7 @@ export class Control extends EventEmitter<FeatureEvents> {
       offsetX?: number;
       offsetY?: number;
       commentStyle?: Partial<CommentProps>;
-      arrowStyle?: Partial<ArrowProperties>;
+      arrowStyle?: CommentArrowStyle;
     } = {}
   ): this {
     this.drawing.enableCommentDrawing(options);
@@ -723,7 +723,7 @@ export class Control extends EventEmitter<FeatureEvents> {
       offsetX?: number;
       offsetY?: number;
       commentStyle?: Partial<CommentProps>;
-      arrowStyle?: Partial<ArrowProperties>;
+      arrowStyle?: CommentArrowStyle;
     }
   ): this {
     this.drawing.startComment(x, y, comment, options);
