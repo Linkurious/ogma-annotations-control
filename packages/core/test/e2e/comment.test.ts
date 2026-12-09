@@ -861,6 +861,22 @@ describe("Comments", () => {
     expect(afterFirstClick.selected).toBe(1);
     expect(afterFirstClick.hasTextarea).toBe(false);
 
+    await session.page.evaluate(() => {
+      const outside = document.createElement("button");
+      document.body.appendChild(outside);
+      outside.click();
+      outside.remove();
+    });
+    expect(await session.page.locator("textarea").count()).toBe(0);
+    expect(
+      await session.page.evaluate(
+        () => editor.getSelectedAnnotations().features
+      )
+    ).toHaveLength(0);
+
+    await session.page.mouse.click(commentScreen.x, commentScreen.y);
+    expect(await session.page.locator("textarea").count()).toBe(0);
+
     // Second click: now it actually enters edit mode, pre-filled with the
     // existing content (this is "editing", not "adding" fresh blank text).
     await session.page.mouse.click(commentScreen.x, commentScreen.y);
@@ -1138,17 +1154,14 @@ describe("Comments", () => {
 
     const stackOrder = await session.page.evaluate(() => {
       const editorDiv = document.querySelector(".ogma-annotation-text-editor");
-      // The shapes layer is the one with the demo comment/arrow purple
-      // (#3A03CF) baked into its rule defs - distinct from e.g. the send
-      // button icon's own little inline svg, which lives inside the editor
-      // overlay itself rather than being a stacking sibling of it.
-      const shapesSvg = Array.from(
-        document.querySelectorAll("#graph-container svg")
-      ).find(
-        (svg) =>
-          !svg.closest(".ogma-annotation-text-editor") &&
-          svg.innerHTML.includes("3A03CF")
-      );
+      const arrow = editor
+        .getAnnotations()
+        .features.find((f) => f.properties.type === "arrow");
+      const shapesSvg = arrow
+        ? document
+            .querySelector(`[data-annotation="${arrow.id}"]`)
+            ?.closest("svg")
+        : null;
       if (!editorDiv || !shapesSvg) {
         return { editorFound: !!editorDiv, shapesSvgFound: !!shapesSvg };
       }

@@ -2,7 +2,7 @@ import { Size } from "@linkurious/ogma";
 import { Point as GeoJSONPoint, Geometry } from "geojson";
 import { nanoid as getId } from "nanoid";
 import { AnnotationFeature, AnnotationProps, Id } from "./Annotation";
-import type { Arrow, ArrowStyles, Extremity } from "./Arrow";
+import type { Arrow, ArrowProperties, ArrowStyles, Extremity } from "./Arrow";
 import { createArrow, defaultArrowStyle } from "./Arrow";
 import { Text, TextStyle, detectText } from "./Text";
 import {
@@ -12,6 +12,9 @@ import {
 } from "../../constants";
 import { Color } from "../colors";
 import { Point } from "../geometry";
+
+/** Connector styles. Flat fields override the legacy nested `style` fields. */
+export type CommentArrowStyle = ArrowStyles & Partial<ArrowProperties>;
 
 /**
  * Style configuration for Comment annotations

@@ -21,9 +21,9 @@ import { Index } from "../interaction/spatialIndex";
 import { Store } from "../store";
 import {
   Arrow,
-  ArrowProperties,
   Box,
   Comment,
+  CommentArrowStyle,
   CommentProps,
   CommentTarget,
   Id,
@@ -251,7 +251,7 @@ export class Drawing {
       offsetX?: number;
       offsetY?: number;
       commentStyle?: Partial<CommentProps>;
-      arrowStyle?: Partial<ArrowProperties>;
+      arrowStyle?: CommentArrowStyle;
     } = {}
   ): Control {
     this.control.unselect().cancelDrawing();
@@ -502,7 +502,7 @@ export class Drawing {
       offsetX?: number;
       offsetY?: number;
       commentStyle?: Partial<CommentProps>;
-      arrowStyle?: Partial<ArrowProperties>;
+      arrowStyle?: CommentArrowStyle;
     }
   ): Control {
     this.tryStartComment(x, y, comment, options);
@@ -523,7 +523,7 @@ export class Drawing {
       offsetX?: number;
       offsetY?: number;
       commentStyle?: Partial<CommentProps>;
-      arrowStyle?: Partial<ArrowProperties>;
+      arrowStyle?: CommentArrowStyle;
     }
   ): boolean {
     const { target, allowed } = this.resolveCommentTarget(x, y);

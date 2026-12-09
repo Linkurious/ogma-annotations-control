@@ -45,6 +45,56 @@ describe("Annotation creation", () => {
     // TextHandler.applyDefaultSizeIfEmpty.
     expect(note.width).toBeGreaterThan(0);
     expect(note.height).toBeGreaterThan(0);
+    expect(await session.page.locator("textarea").count()).toBe(1);
+  }, 10000);
+
+  it("only starts editing a selected text for a click on that annotation in the graph", async () => {
+    const points = await session.page.evaluate(async () => {
+      await ogma.view.setZoom(1);
+      const text = createText(-100, -50, 200, 100, "selected text");
+      const box = createBox(200, -50, 100, 100);
+      editor.add(text);
+      editor.add(box);
+      editor.select([text.id, box.id]);
+      return {
+        text: screenToPage({ x: 0, y: 0 }),
+        box: screenToPage({ x: 250, y: 0 }),
+        empty: screenToPage({ x: -250, y: 0 })
+      };
+    });
+
+    await session.page.evaluate((point) => {
+      const outside = document.createElement("canvas");
+      document.body.appendChild(outside);
+      outside.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          clientX: point.x,
+          clientY: point.y
+        })
+      );
+      outside.remove();
+    }, points.text);
+    expect(await session.page.locator("textarea").count()).toBe(0);
+
+    for (const point of [points.empty, points.box]) {
+      await session.page.evaluate((point) => {
+        const canvas = ogma.getContainer()!.querySelector("canvas")!;
+        canvas.dispatchEvent(
+          new MouseEvent("click", {
+            bubbles: true,
+            clientX: point.x,
+            clientY: point.y
+          })
+        );
+      }, point);
+      expect(await session.page.locator("textarea").count()).toBe(0);
+    }
+
+    await session.page.mouse.click(points.text.x, points.text.y);
+    expect(await session.page.locator("textarea").inputValue()).toBe(
+      "selected text"
+    );
   }, 10000);
 
   it("should size a text annotation to a drag", async () => {

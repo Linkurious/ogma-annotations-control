@@ -12,6 +12,7 @@ import {
   handleRadius
 } from "../constants";
 import { isTextTruncated } from "../renderer/shapes/text";
+import { InteractionController } from "../interaction";
 import { Store } from "../store";
 import {
   Box,
@@ -125,7 +126,12 @@ export class TextHandler extends Handler<Text | Comment, Handle> {
   // click - see onDragEnd's commitChange() branch.
   private autoEditAfterDrag = false;
 
-  constructor(ogma: Ogma, store: Store, links: Links) {
+  constructor(
+    ogma: Ogma,
+    store: Store,
+    links: Links,
+    private interaction: InteractionController
+  ) {
     super(ogma, store);
     this.links = links;
   }
@@ -540,13 +546,30 @@ export class TextHandler extends Handler<Text | Comment, Handle> {
     } as Partial<Text | Box>);
   }
 
-  protected onClick = (
-    evt: ClientMouseEvent & { target?: EventTarget | null }
-  ) => {
+  protected onClick = (evt: MouseEvent) => {
     // A click on a URL inside the content should open the link, not select or
     // edit the annotation. Let native anchor navigation proceed untouched.
-    // (Synthetic calls from handleMouseUp pass no target and fall through.)
-    if (isAnnotationLinkTarget(evt.target ?? null)) return;
+    if (isAnnotationLinkTarget(evt.target)) return;
+    const container = this.ogma.getContainer();
+    if (
+      !container ||
+      !(evt.target instanceof Node) ||
+      !container.contains(evt.target)
+    ) {
+      this.store.getState().clearSelection();
+      this.stopEditing();
+      return;
+    }
+    const { x, y } = this.clientToCanvas(evt);
+    if (this.interaction.detect(x, y)?.id !== this.annotation) {
+      this.store.getState().clearSelection();
+      this.stopEditing();
+      return;
+    }
+    this.activateText();
+  };
+
+  private activateText() {
     const annotation = this.getAnnotation();
     if (!annotation) return;
     // The handler stays attached to an already-selected annotation until
@@ -577,10 +600,10 @@ export class TextHandler extends Handler<Text | Comment, Handle> {
       this.justActivated = false;
       return;
     }
-    if (annotation && (isText(annotation) || isComment(annotation))) {
+    if (isText(annotation) || isComment(annotation)) {
       this.startEditingText();
     }
-  };
+  }
 
   public startEditingText() {
     if (this.textEditor === null) {
@@ -616,10 +639,7 @@ export class TextHandler extends Handler<Text | Comment, Handle> {
     if (Math.abs(dx) < 1 && Math.abs(dy) < 1) {
       this.clearDragState();
       this.applyDefaultSizeIfEmpty();
-      this.onClick({
-        clientX: evt.clientX,
-        clientY: evt.clientY
-      });
+      this.activateText();
     } else {
       this.commitChange();
       const annotation = this.getAnnotation();
@@ -685,7 +705,7 @@ export class TextHandler extends Handler<Text | Comment, Handle> {
    * applyDefaultSizeIfEmpty(). Omit to use DEFAULT_EMPTY_CLICK_WIDTH/HEIGHT.
    * @param options.autoEditAfterDrag Also enter edit mode when placement
    * completes via a drag, not just a no-drag click (which always enters
-   * edit mode for text/comments, via onClick). Off by default: box/text
+   * edit mode for text/comments). Off by default: box/text
    * dragged out the normal way still need a follow-up click to start
    * typing, same as today.
    */

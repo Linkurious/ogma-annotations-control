@@ -217,7 +217,7 @@ export abstract class Handler<
       win.removeEventListener("mousemove", this.handleMouseMove);
       win.removeEventListener("mouseup", this.handleMouseUp);
       container.removeEventListener("mousedown", this.handleMouseDown, true);
-      win.removeEventListener("click", this.onClick as EventListener, true);
+      win.removeEventListener("click", this.onClick as EventListener);
     }
 
     this.annotation = annotation ? annotation.id : null;
@@ -226,7 +226,8 @@ export abstract class Handler<
         win.addEventListener("mousemove", this.handleMouseMove);
         win.addEventListener("mouseup", this.handleMouseUp, false);
         container.addEventListener("mousedown", this.handleMouseDown, true);
-        win.addEventListener("click", this.onClick as EventListener, true);
+        // Let annotation UI stop propagation before outside-click handling.
+        win.addEventListener("click", this.onClick as EventListener);
       }
     } else {
       this.clearDragState();
