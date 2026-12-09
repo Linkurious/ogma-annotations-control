@@ -1101,17 +1101,14 @@ describe("Comments", () => {
 
     const stackOrder = await session.page.evaluate(() => {
       const editorDiv = document.querySelector(".ogma-annotation-text-editor");
-      // The shapes layer is the one with the demo comment/arrow purple
-      // (#3A03CF) baked into its rule defs - distinct from e.g. the send
-      // button icon's own little inline svg, which lives inside the editor
-      // overlay itself rather than being a stacking sibling of it.
-      const shapesSvg = Array.from(
-        document.querySelectorAll("#graph-container svg")
-      ).find(
-        (svg) =>
-          !svg.closest(".ogma-annotation-text-editor") &&
-          svg.innerHTML.includes("3A03CF")
-      );
+      const arrow = editor
+        .getAnnotations()
+        .features.find((f) => f.properties.type === "arrow");
+      const shapesSvg = arrow
+        ? document
+            .querySelector(`[data-annotation="${arrow.id}"]`)
+            ?.closest("svg")
+        : null;
       if (!editorDiv || !shapesSvg) {
         return { editorFound: !!editorDiv, shapesSvgFound: !!shapesSvg };
       }

@@ -2,7 +2,7 @@ import type {
   Annotation,
   AnnotationFeature,
   AnnotationCollection,
-  ArrowProperties,
+  CommentArrowStyle,
   ArrowStyles,
   TextStyle,
   Box,
@@ -82,7 +82,7 @@ export interface IAnnotationsContext {
     offsetX?: number;
     offsetY?: number;
     commentStyle?: Partial<Comment["properties"]>;
-    arrowStyle?: Partial<ArrowProperties>;
+    arrowStyle?: CommentArrowStyle;
   }) => void;
 }
 
