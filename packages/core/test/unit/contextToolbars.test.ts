@@ -564,7 +564,7 @@ describe("ui/ContextToolbars", () => {
 
   afterEach(() => {
     vi.useRealTimers();
-    // Deselect before destroying: TextHandler installs a window-level capture
+    // Deselect before destroying: TextHandler installs a window-level
     // "click" listener (see handlers/base.ts's `setAnnotation`) while a
     // Text/Comment is selected, keyed off `ogma.getContainer()` being
     // non-null - true here, unlike the suite's usual containerless
