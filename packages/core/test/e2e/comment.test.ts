@@ -861,6 +861,14 @@ describe("Comments", () => {
     expect(afterFirstClick.selected).toBe(1);
     expect(afterFirstClick.hasTextarea).toBe(false);
 
+    await session.page.evaluate(() => {
+      const outside = document.createElement("button");
+      document.body.appendChild(outside);
+      outside.click();
+      outside.remove();
+    });
+    expect(await session.page.locator("textarea").count()).toBe(0);
+
     // Second click: now it actually enters edit mode, pre-filled with the
     // existing content (this is "editing", not "adding" fresh blank text).
     await session.page.mouse.click(commentScreen.x, commentScreen.y);
