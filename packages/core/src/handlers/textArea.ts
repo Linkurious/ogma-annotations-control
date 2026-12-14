@@ -12,6 +12,14 @@ import {
 } from "../types";
 import { getBoxSize, getEffectiveFontSize } from "../utils/utils";
 import { getAuthorReservedHeight } from "../renderer/shapes/text";
+import {
+  FORMAT_BOLD,
+  FORMAT_ITALIC,
+  FORMAT_STRIKE,
+  FORMAT_UNDERLINE,
+  toggleFormat,
+  type RichFormat
+} from "../utils/richText";
 
 // Send-button dimensions in screen pixels (before effectiveScale), and the
 // fallback minimum height for fixed-size auto-grow when the style doesn't
@@ -330,7 +338,51 @@ export class TextArea {
     }
     evt.stopPropagation();
   };
+  /** Cmd/Ctrl+B / I / U and Cmd/Ctrl+Shift+X toggle inline formatting
+   * (**bold**, *italic*, __underline__, ~~strike~~) around the selection. */
+  private getShortcutFormat(evt: KeyboardEvent): RichFormat | null {
+    if (!(evt.metaKey || evt.ctrlKey) || evt.altKey) return null;
+    const key = evt.key.toLowerCase();
+    if (key === "b" && !evt.shiftKey) return FORMAT_BOLD;
+    if (key === "i" && !evt.shiftKey) return FORMAT_ITALIC;
+    if (key === "u" && !evt.shiftKey) return FORMAT_UNDERLINE;
+    if (key === "x" && evt.shiftKey) return FORMAT_STRIKE;
+    return null;
+  }
+
+  private applyFormat(format: RichFormat) {
+    const ta = this.textarea;
+    const result = toggleFormat(
+      ta.value,
+      ta.selectionStart,
+      ta.selectionEnd,
+      format
+    );
+    // Prefer execCommand so the edit lands on the native undo stack;
+    // fall back to a direct value write where it's unavailable.
+    ta.select();
+    let done = false;
+    try {
+      done = document.execCommand("insertText", false, result.text);
+    } catch {
+      done = false;
+    }
+    if (!done || ta.value !== result.text) {
+      ta.value = result.text;
+      this.onInput();
+    }
+    ta.setSelectionRange(result.start, result.end);
+  }
+
   private onKeydown = (evt: KeyboardEvent) => {
+    const format = this.getShortcutFormat(evt);
+    // Only text annotations render the markers; comments stay plain.
+    if (format && !isComment(this.getAnnotation()!)) {
+      evt.preventDefault();
+      evt.stopPropagation();
+      this.applyFormat(format);
+      return;
+    }
     // Send on Enter (unless Shift is held for a newline)
     if (evt.key === "Enter" && !evt.isComposing) {
       if (evt.shiftKey) {
