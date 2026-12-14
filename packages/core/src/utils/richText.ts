@@ -54,7 +54,11 @@ export interface RichRun {
   flags: number;
 }
 
-const isSpace = (c: string | undefined) => c === undefined || /\s/.test(c);
+// Spaces/tabs next to a marker make it literal (`2 * 3 * 4`), but a line
+// break doesn't: a selection spanning whole lines is wrapped as
+// `**a\nb\n**`, with the markers right at a line break.
+const isSpace = (c: string | undefined) =>
+  c === undefined || (c !== "\n" && c !== "\r" && /\s/.test(c));
 
 function markerAt(text: string, i: number): [string, number] | null {
   for (const m of MARKERS) if (text.startsWith(m[0], i)) return m;

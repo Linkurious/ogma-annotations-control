@@ -72,3 +72,15 @@ describe("toggleFormat", () => {
     expect(r.start).toBe(2);
   });
 });
+
+describe("parseRichText multiline", () => {
+  it("formats across lines, including markers at line breaks", () => {
+    for (const text of ["**a\nb**", "**a\nb\n**", "**\na\nb**"]) {
+      const r = parseRichText(text);
+      expect(r.plain.replace(/\n/g, "")).toBe("ab");
+      expect(r.used).toBe(FORMAT_BOLD);
+      expect(r.flags[r.plain.indexOf("a")]).toBe(FORMAT_BOLD);
+      expect(r.flags[r.plain.indexOf("b")]).toBe(FORMAT_BOLD);
+    }
+  });
+});
