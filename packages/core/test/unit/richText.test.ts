@@ -84,3 +84,19 @@ describe("parseRichText multiline", () => {
     }
   });
 });
+
+describe("parseRichText escapes", () => {
+  it("backslash makes the next marker character literal", () => {
+    expect(parseRichText("\\*\\*hi\\*\\*").plain).toBe("**hi**");
+    expect(parseRichText("\\*\\*hi\\*\\*").used).toBe(0);
+    const r = parseRichText("**a \\* b**");
+    expect(r.plain).toBe("a * b");
+    expect(r.used).toBe(FORMAT_BOLD);
+    expect(parseRichText("\\\\*x*").plain).toBe("\\x");
+    expect(parseRichText("\\\\*x*").used).toBe(FORMAT_ITALIC);
+  });
+
+  it("leaves other backslashes alone", () => {
+    expect(parseRichText("C:\\temp\\new").plain).toBe("C:\\temp\\new");
+  });
+});

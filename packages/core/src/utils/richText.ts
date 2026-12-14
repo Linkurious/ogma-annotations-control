@@ -12,6 +12,7 @@ import { createUrlPattern } from "./rendering";
  * when it has a matching closer later in the text, the text right after the
  * opener and right before the closer is not whitespace, and it is not inside
  * a URL - everything else stays literal (`2 * 3`, `snake__case x`, ...).
+ * A backslash escapes the next marker character: `\\*\\*` shows `**`.
  */
 
 export const FORMAT_BOLD = 1;
@@ -60,13 +61,19 @@ export interface RichRun {
 const isSpace = (c: string | undefined) =>
   c === undefined || (c !== "\n" && c !== "\r" && /\s/.test(c));
 
+/** `\` escapes the next character when that is a marker character (or
+ * another `\`), so `\*\*` renders a literal `**`. Before any other
+ * character the backslash stays literal (`C:\temp`). */
+const isEscapable = (c: string | undefined) =>
+  c === "*" || c === "_" || c === "~" || c === "\\";
+
 function markerAt(text: string, i: number): [string, number] | null {
   for (const m of MARKERS) if (text.startsWith(m[0], i)) return m;
   return null;
 }
 
 export function parseRichText(text: string): ParsedRichText {
-  if (!text || !/[*_~]/.test(text)) {
+  if (!text || !/[*_~\\]/.test(text)) {
     return { plain: text, flags: new Uint8Array(text.length), used: 0 };
   }
 
@@ -81,6 +88,10 @@ export function parseRichText(text: string): ParsedRichText {
   const hasCloser = (marker: [string, number], from: number): boolean => {
     let k = from;
     while (k < text.length) {
+      if (!protectedAt[k] && text[k] === "\\" && isEscapable(text[k + 1])) {
+        k += 2;
+        continue;
+      }
       const t = protectedAt[k] ? null : markerAt(text, k);
       if (t) {
         if (t[1] === marker[1] && !isSpace(text[k - 1]) && k > from) {
@@ -98,6 +109,12 @@ export function parseRichText(text: string): ParsedRichText {
   let used = 0;
   let i = 0;
   while (i < text.length) {
+    if (!protectedAt[i] && text[i] === "\\" && isEscapable(text[i + 1])) {
+      plain += text[i + 1];
+      flags.push(active);
+      i += 2;
+      continue;
+    }
     const m = protectedAt[i] ? null : markerAt(text, i);
     if (m) {
       const [str, flag] = m;
