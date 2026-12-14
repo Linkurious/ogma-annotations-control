@@ -16,8 +16,7 @@ import {
   FORMAT_STRIKE,
   FORMAT_UNDERLINE,
   parseRichText,
-  splitRuns,
-  type RichRun
+  type RichLink
 } from "../../utils/richText";
 import {
   createMarkdownLinkPattern,
@@ -403,27 +402,81 @@ function styleRunTspan(tspan: SVGTSpanElement, flags: number): void {
     tspan.setAttribute("text-decoration", decorations.join(" "));
 }
 
-/** Appends one wrapped line to `tspan`: plain fast path when the text has
- * no formatting, otherwise one nested tspan per formatting run. */
+/** Appends one wrapped line (`plain[start, end)`) to `tspan`. The line is
+ * cut at every formatting change and every link edge; each piece becomes a
+ * text node, wrapped in a styled tspan when it is formatted and in an `<a>`
+ * when it is (part of) a link - so a formatted link label keeps its link,
+ * and a link split by a style change stays one link target. Markdown link
+ * ranges come from the parser; bare URLs are matched on the line's text. */
 function appendRichLine(
   tspan: SVGTSpanElement,
-  runs: RichRun[],
-  matcher: LinkMatcher
+  plain: string,
+  flags: Uint8Array,
+  start: number,
+  end: number,
+  mdLinks: RichLink[],
+  suffix = ""
 ): void {
-  if (runs.length === 1 && runs[0].flags === 0) {
-    appendLineWithLinks(tspan, runs[0].text, matcher);
-    return;
+  const text = plain.slice(start, end);
+  interface LineLink {
+    from: number;
+    to: number;
+    href: string;
+    glued: boolean;
   }
-  for (const run of runs) {
-    if (run.flags === 0) {
-      appendLineWithLinks(tspan, run.text, matcher);
-      continue;
+  const lineLinks: LineLink[] = [];
+  for (const l of mdLinks) {
+    const from = Math.max(l.start, start) - start;
+    const to = Math.min(l.end, end) - start;
+    if (to > from) lineLinks.push({ from, to, href: l.href, glued: true });
+  }
+  const urlPattern = cachedUrlPattern;
+  urlPattern.lastIndex = 0;
+  let um: RegExpExecArray | null;
+  while ((um = urlPattern.exec(text)) !== null) {
+    const from = um.index;
+    const to = from + um[0].length;
+    if (lineLinks.some((l) => from < l.to && to > l.from)) continue;
+    lineLinks.push({ from, to, href: um[0], glued: false });
+  }
+
+  const cuts = new Set<number>([0, text.length]);
+  for (let i = 1; i < text.length; i++) {
+    if (flags[start + i] !== flags[start + i - 1]) cuts.add(i);
+  }
+  for (const l of lineLinks) {
+    cuts.add(l.from);
+    cuts.add(l.to);
+  }
+  const points = [...cuts].sort((m, n) => m - n);
+
+  for (let k = 0; k + 1 < points.length; k++) {
+    const from = points[k];
+    const to = points[k + 1];
+    if (to <= from) continue;
+    const link = lineLinks.find((l) => from >= l.from && to <= l.to);
+    let piece = text.slice(from, to);
+    if (link?.glued) piece = piece.replace(/\u00a0/g, " ");
+    let node: Node = document.createTextNode(piece);
+    const runFlags = flags[start + from];
+    if (runFlags) {
+      const span = createSVGElement<SVGTSpanElement>("tspan");
+      styleRunTspan(span, runFlags);
+      span.appendChild(node);
+      node = span;
     }
-    const span = createSVGElement<SVGTSpanElement>("tspan");
-    styleRunTspan(span, run.flags);
-    appendLineWithLinks(span, run.text, matcher);
-    tspan.appendChild(span);
+    if (link) {
+      const a = document.createElementNS("http://www.w3.org/2000/svg", "a");
+      a.setAttribute("href", link.href);
+      a.setAttribute("target", "_blank");
+      a.setAttribute("rel", "noopener noreferrer");
+      a.setAttribute("class", ANNOTATION_LINK_CLASS);
+      a.appendChild(node);
+      node = a;
+    }
+    tspan.appendChild(node);
   }
+  if (suffix) tspan.appendChild(document.createTextNode(suffix));
 }
 
 /** Truncates `text` (already run through `extractMarkdownLinks`) to
@@ -476,8 +529,7 @@ export function isTextTruncated(
       /(px)+/g,
       "px"
     );
-  const { measureText } = extractMarkdownLinks(content);
-  const rich = parseRichText(measureText);
+  const rich = parseRichText(content);
   const prepared = prepareWithSegments(
     rich.plain,
     richFontString(fontString, rich.used),
@@ -590,16 +642,14 @@ function drawContent(
   const content = annotation.properties.content || "";
 
   if (content.length > 0 && !contentTooSmall) {
-    // Markdown links are substituted with their (glued) label before this
-    // ever reaches pretext - see extractMarkdownLinks - so word-wrap can't
-    // split a multi-word label across two lines.
-    const { measureText, links } = extractMarkdownLinks(content);
-    // Built once for the whole content block, not once per visual line.
-    const linkMatcher = buildLinkMatcher(links);
     // Inline formatting markers (**bold**, *italic*, __underline__,
     // ~~strike~~) are stripped for layout; `flags` keeps the per-character
     // formatting so each wrapped line can be split back into styled runs.
-    const rich = parseRichText(measureText);
+    // Markdown `[label](url)` links are also resolved here: only the
+    // label stays in `plain`, with its spaces glued (non-breaking) so
+    // word-wrap can't split a multi-word label across two lines, and the
+    // link comes back as a range of `plain`.
+    const rich = parseRichText(content);
     const prepared = prepareWithSegments(
       rich.plain,
       richFontString(fontString, rich.used),
@@ -648,20 +698,22 @@ function drawContent(
       const tspan = createSVGElement<SVGTSpanElement>("tspan");
       tspan.setAttribute("x", "0");
       tspan.setAttribute("y", `${firstDy + i * lineHeight}`);
-      const [start, end] = lineRanges[i];
-      let runs = splitRuns(rich.plain, rich.flags, start, end);
+      let [start, end] = lineRanges[i];
+      let suffix = "";
       if (truncated && i === visibleLines.length - 1) {
-        // Same as the previous plain behaviour: trim, then add "…".
-        const trimmed = line.text.trimEnd().length;
-        runs = splitRuns(rich.plain, rich.flags, start, start + trimmed);
-        if (runs.length === 0) runs = [{ text: "", flags: 0 }];
-        runs[runs.length - 1] = {
-          ...runs[runs.length - 1],
-          text: runs[runs.length - 1].text + "…"
-        };
+        // Trim, then add "…".
+        end = start + line.text.trimEnd().length;
+        suffix = "…";
       }
-      if (runs.length === 0) runs = [{ text: "", flags: 0 }];
-      appendRichLine(tspan, runs, linkMatcher);
+      appendRichLine(
+        tspan,
+        rich.plain,
+        rich.flags,
+        start,
+        end,
+        rich.links,
+        suffix
+      );
       textEl.appendChild(tspan);
     });
 

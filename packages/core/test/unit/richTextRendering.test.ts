@@ -44,3 +44,27 @@ describe("rich text rendering (renderText)", () => {
     expect(line.querySelectorAll("tspan").length).toBe(0);
   });
 });
+
+describe("rich text + links rendering", () => {
+  it("keeps the anchor around a partially formatted markdown label", () => {
+    const root = render("[plain **bold**](https://example.com)");
+    const anchors = Array.from(root.querySelectorAll("a"));
+    expect(anchors.length).toBe(2);
+    expect(
+      anchors.every((a) => a.getAttribute("href") === "https://example.com")
+    ).toBe(true);
+    expect(anchors.map((a) => a.textContent).join("")).toBe("plain bold");
+    expect(anchors[1].querySelector("tspan")!.getAttribute("font-weight")).toBe(
+      "bold"
+    );
+  });
+
+  it("links a bare URL inside bold text", () => {
+    const root = render("**go https://example.com**");
+    const a = root.querySelector("a")!;
+    expect(a.getAttribute("href")).toBe("https://example.com");
+    expect(root.querySelector("text")!.textContent).toBe(
+      "go https://example.com"
+    );
+  });
+});
