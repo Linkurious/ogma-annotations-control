@@ -92,3 +92,28 @@ describe("hovering a link split across lines", () => {
     ).toBe(false);
   });
 });
+
+describe("bare URLs next to markdown links", () => {
+  it("still links a bare URL after a markdown link whose label is a URL", () => {
+    const root = render(
+      "[https://label.com](https://target.com),https://other.com",
+      400,
+      100
+    );
+    const anchors = Array.from(root.querySelectorAll("a"));
+    expect(anchors.map((a) => [a.textContent, a.getAttribute("href")])).toEqual(
+      [
+        ["https://label.com", "https://target.com"],
+        ["https://other.com", "https://other.com"]
+      ]
+    );
+  });
+
+  it("links a bare URL right before a markdown link", () => {
+    const root = render("https://one.com[two](https://target.com)", 400, 100);
+    const hrefs = Array.from(root.querySelectorAll("a")).map((a) =>
+      a.getAttribute("href")
+    );
+    expect(hrefs).toEqual(["https://one.com", "https://target.com"]);
+  });
+});

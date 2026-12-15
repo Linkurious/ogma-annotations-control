@@ -320,14 +320,30 @@ function collectLinkRanges(
 ): LinkRange[] {
   const ranges = [...mdLinks];
   const pattern = cachedUrlPattern;
-  pattern.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(measureText)) !== null) {
-    const start = match.index;
-    const end = start + match[0].length;
-    if (mdLinks.some((l) => start < l.end && end > l.start)) continue;
-    ranges.push({ start, end, href: match[0], glued: false });
+  // Scan only the gaps between markdown links, so a label (which can itself
+  // be a URL) can't swallow a bare URL that follows it, or vice versa.
+  const sorted = [...mdLinks].sort((m, n) => m.start - n.start);
+  let from = 0;
+  const scan = (gapStart: number, gapEnd: number) => {
+    if (gapEnd <= gapStart) return;
+    const gap = measureText.slice(gapStart, gapEnd);
+    pattern.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(gap)) !== null) {
+      const start = gapStart + match.index;
+      ranges.push({
+        start,
+        end: start + match[0].length,
+        href: match[0],
+        glued: false
+      });
+    }
+  };
+  for (const link of sorted) {
+    scan(from, link.start);
+    from = link.end;
   }
+  scan(from, measureText.length);
   return ranges.sort((m, n) => m.start - n.start);
 }
 
