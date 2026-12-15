@@ -13,7 +13,6 @@ import {
 import {
   createMarkdownLinkPattern,
   createUrlPattern,
-  escapeRegExp,
   ANNOTATION_LINK_CLASS
 } from "../../utils/rendering";
 
@@ -255,12 +254,17 @@ export function getAuthorReservedHeight(
   return padding + authorFontSize * TEXT_LINE_HEIGHT;
 }
 
-/** One markdown link found by `extractMarkdownLinks`: `token` is what
- * stands in for it in the text handed to pretext's layout (see below),
- * `href` is what it should actually link to. */
-interface ExtractedLink {
-  token: string;
+/** A clickable range of the text handed to pretext's layout: `[start,
+ * end)` are offsets into that text, `href` is the *full* target. Ranges
+ * are computed once on the whole text - not per wrapped line - so a link
+ * that wraps onto several lines, or is cut by truncation, still points at
+ * its complete URL and is styled on every line it covers. */
+interface LinkRange {
+  start: number;
+  end: number;
   href: string;
+  /** Markdown link label: its glue characters are shown as plain spaces. */
+  glued: boolean;
 }
 
 /**
@@ -281,9 +285,9 @@ interface ExtractedLink {
  */
 function extractMarkdownLinks(text: string): {
   measureText: string;
-  links: ExtractedLink[];
+  links: LinkRange[];
 } {
-  const links: ExtractedLink[] = [];
+  const links: LinkRange[] = [];
   const pattern = cachedMarkdownLinkPattern;
   pattern.lastIndex = 0;
   let lastIndex = 0;
@@ -293,8 +297,13 @@ function extractMarkdownLinks(text: string): {
   while ((match = pattern.exec(text)) !== null) {
     measureText += text.slice(lastIndex, match.index);
     const [, label, href] = match;
-    const token = label.replace(/\s+/g, " ");
-    links.push({ token, href });
+    const token = label.replace(/\s+/g, "\u00a0");
+    links.push({
+      start: measureText.length,
+      end: measureText.length + token.length,
+      href,
+      glued: true
+    });
     measureText += token;
     lastIndex = match.index + match[0].length;
   }
@@ -303,98 +312,155 @@ function extractMarkdownLinks(text: string): {
   return { measureText, links };
 }
 
-/** A compiled matcher for one piece of content (the note's body, or its
- * author line): `hrefByToken` is `null` on the common fast path (no
- * markdown links at all), where `pattern` is just the shared cached bare-
- * URL pattern; otherwise `pattern` is a one-off alternation of every
- * markdown link's exact token plus the bare-URL source, and `hrefByToken`
- * maps each token back to its real href. */
-interface LinkMatcher {
-  pattern: RegExp;
-  hrefByToken: Map<string, string> | null;
-}
-
-/** Builds the `LinkMatcher` for `mdLinks` once per `drawContent` call (not
- * once per visual line - the previous, wasteful approach) so multi-line
- * content pays for at most one dynamic RegExp compile, and single-line
- * content with no markdown links (by far the common case) pays for none -
- * it just reuses `cachedUrlPattern`. */
-function buildLinkMatcher(mdLinks: ExtractedLink[]): LinkMatcher {
-  if (mdLinks.length === 0) {
-    return { pattern: cachedUrlPattern, hrefByToken: null };
+/** Every clickable range of `measureText`: its markdown links (already
+ * found by `extractMarkdownLinks`) plus any bare URL outside them. */
+function collectLinkRanges(
+  measureText: string,
+  mdLinks: LinkRange[]
+): LinkRange[] {
+  const ranges = [...mdLinks];
+  const pattern = cachedUrlPattern;
+  // Scan only the gaps between markdown links, so a label (which can itself
+  // be a URL) can't swallow a bare URL that follows it, or vice versa.
+  const sorted = [...mdLinks].sort((m, n) => m.start - n.start);
+  let from = 0;
+  const scan = (gapStart: number, gapEnd: number) => {
+    if (gapEnd <= gapStart) return;
+    const gap = measureText.slice(gapStart, gapEnd);
+    pattern.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(gap)) !== null) {
+      const start = gapStart + match.index;
+      ranges.push({
+        start,
+        end: start + match[0].length,
+        href: match[0],
+        glued: false
+      });
+    }
+  };
+  for (const link of sorted) {
+    scan(from, link.start);
+    from = link.end;
   }
-  const hrefByToken = new Map(mdLinks.map((link) => [link.token, link.href]));
-  const alternatives = mdLinks.map((link) => escapeRegExp(link.token));
-  alternatives.push(cachedUrlPattern.source);
-  return { pattern: new RegExp(alternatives.join("|"), "g"), hrefByToken };
+  scan(from, measureText.length);
+  return ranges.sort((m, n) => m.start - n.start);
 }
 
-/** Splits `text` - already the post-`extractMarkdownLinks` measure text, so
- * any markdown link in it is just its (glued) label, not the raw syntax -
- * on links, and appends the pieces to `tspan` as plain text nodes
- * interleaved with real SVG `<a>` elements. Matches `matcher`'s markdown
- * tokens first (rendered as their label, glue character restored to a
- * plain space), then falls back to autolinking any remaining bare URL.
- * Shared by content lines and the author line so link-rendering has one
- * implementation. */
+const LINK_GROUP_ATTR = "data-link-group";
+const LINK_HOVER_CLASS = "ogma-annotation-link-hover";
+
+/** A link wrapped over several lines is several `<a>` elements, and CSS
+ * `:hover` only reaches the one under the pointer. Mirror the hover onto
+ * every piece sharing its group id so the whole link underlines together. */
+function enableLinkGroupHover(textEl: SVGTextElement): void {
+  const setHover = (evt: Event, on: boolean) => {
+    const anchor = (evt.target as Element | null)?.closest?.(
+      `a[${LINK_GROUP_ATTR}]`
+    );
+    if (!anchor) return;
+    const group = anchor.getAttribute(LINK_GROUP_ATTR);
+    textEl
+      .querySelectorAll(`a[${LINK_GROUP_ATTR}="${group}"]`)
+      .forEach((a) => a.classList.toggle(LINK_HOVER_CLASS, on));
+  };
+  textEl.addEventListener("mouseover", (evt) => setHover(evt, true));
+  textEl.addEventListener("mouseout", (evt) => setHover(evt, false));
+}
+
+/** Appends `text[lineStart, lineEnd)` - one wrapped line - to `tspan`: plain
+ * text nodes interleaved with real SVG `<a>` elements for the parts of
+ * each range of `ranges` that fall on this line (each carrying the range's
+ * full href). `suffix` (the truncation "…") is appended as plain text. */
 function appendLineWithLinks(
   tspan: SVGTSpanElement,
   text: string,
-  matcher: LinkMatcher
+  lineStart: number,
+  lineEnd: number,
+  ranges: LinkRange[],
+  suffix = ""
 ): void {
-  const { pattern, hrefByToken } = matcher;
-  pattern.lastIndex = 0;
-
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-
-  while ((match = pattern.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      tspan.appendChild(
-        document.createTextNode(text.slice(lastIndex, match.index))
-      );
+  let pos = lineStart;
+  // `ranges` is sorted and non-overlapping, so binary-search the first one
+  // reaching this line and stop at the first one past it, instead of
+  // visiting every range for every line.
+  let lo = 0;
+  let hi = ranges.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (ranges[mid].end <= lineStart) lo = mid + 1;
+    else hi = mid;
+  }
+  for (let index = lo; index < ranges.length; index++) {
+    const range = ranges[index];
+    if (range.start >= lineEnd) break;
+    const from = Math.max(range.start, lineStart);
+    const to = Math.min(range.end, lineEnd);
+    if (from > pos) {
+      tspan.appendChild(document.createTextNode(text.slice(pos, from)));
     }
-    const mdHref = hrefByToken?.get(match[0]);
-    const href = mdHref ?? match[0];
-    const label = mdHref !== undefined ? match[0].replace(/ /g, " ") : match[0];
+    const piece = text.slice(from, to);
     const a = document.createElementNS("http://www.w3.org/2000/svg", "a");
-    a.setAttribute("href", href);
+    a.setAttribute("href", range.href);
     a.setAttribute("target", "_blank");
     a.setAttribute("rel", "noopener noreferrer");
     a.setAttribute("class", ANNOTATION_LINK_CLASS);
-    a.textContent = label;
+    // Pieces of one link on different lines share an id, so hovering one
+    // can highlight them all (see enableLinkGroupHover).
+    a.setAttribute(LINK_GROUP_ATTR, `${index}`);
+    a.textContent = range.glued ? piece.replace(/\u00a0/g, " ") : piece;
     tspan.appendChild(a);
-    lastIndex = match.index + match[0].length;
+    pos = to;
   }
-
-  if (lastIndex < text.length) {
-    tspan.appendChild(document.createTextNode(text.slice(lastIndex)));
+  if (pos < lineEnd) {
+    tspan.appendChild(document.createTextNode(text.slice(pos, lineEnd)));
   }
+  if (suffix) tspan.appendChild(document.createTextNode(suffix));
 }
 
-/** Truncates `text` (already run through `extractMarkdownLinks`) to
- * whatever fits `maxWidth` on a single visual line, appending "…" when it
- * doesn't fit whole. Reuses the same `@chenglou/pretext` layout already
- * trusted for content wrapping/overflow below, with a tall lineHeight cap
- * so it never wraps to a second row.
- *
- * In the rare case this cuts a still-glued markdown-link token in half,
- * the leftover half no longer matches any `mdLinks` token exactly, so
- * `appendLineWithLinks` just renders it as plain (glued-looking) text
- * instead of a link - a cosmetic edge case, not a crash. */
+/** Where each wrapped line sits in the laid-out text: `[start, end)` offsets
+ * (lines are consecutive substrings; whitespace/newlines at wrap points
+ * are skipped over). */
+function lineOffsets(
+  text: string,
+  lines: Array<{ text: string }>
+): Array<[number, number]> {
+  const offsets: Array<[number, number]> = [];
+  let from = 0;
+  for (const line of lines) {
+    const at = text.indexOf(line.text, from);
+    const start = at === -1 ? from : at;
+    offsets.push([start, start + line.text.length]);
+    from = start + line.text.length;
+  }
+  return offsets;
+}
+
+/** Cuts `text` (already run through `extractMarkdownLinks`) to whatever
+ * fits `maxWidth` on a single visual line: `[start, end)` is the part to
+ * show and `ellipsis` says to append "…" because the text didn't fit whole.
+ * Reuses the same `@chenglou/pretext` layout already trusted for content
+ * wrapping/overflow below, with a tall lineHeight cap so it never wraps to
+ * a second row. Returns offsets rather than a string so links keep their
+ * full target even when the label or URL is cut. */
 function truncateToOneLine(
   text: string,
   fontString: string,
   maxWidth: number
-): string {
+): { start: number; end: number; ellipsis: boolean } {
   const prepared = prepareWithSegments(text, fontString, {
     whiteSpace: "pre-wrap",
     wordBreak: "normal"
   });
   const { lines } = layoutWithLines(prepared, maxWidth, 1e6);
-  if (lines.length === 0) return "";
-  if (lines.length === 1) return lines[0].text;
-  return lines[0].text.trimEnd() + "…";
+  if (lines.length === 0) return { start: 0, end: 0, ellipsis: false };
+  const [[start, end]] = lineOffsets(text, [lines[0]]);
+  if (lines.length === 1) return { start, end, ellipsis: false };
+  return {
+    start,
+    end: start + lines[0].text.trimEnd().length,
+    ellipsis: true
+  };
 }
 
 /** True when `annotation`'s content, wrapped for a `width`x`height` box at
@@ -535,8 +601,8 @@ function drawContent(
     // ever reaches pretext - see extractMarkdownLinks - so word-wrap can't
     // split a multi-word label across two lines.
     const { measureText, links } = extractMarkdownLinks(content);
-    // Built once for the whole content block, not once per visual line.
-    const linkMatcher = buildLinkMatcher(links);
+    // Computed once for the whole content block, on the unwrapped text.
+    const linkRanges = collectLinkRanges(measureText, links);
     const prepared = prepareWithSegments(measureText, fontString, {
       whiteSpace: "pre-wrap",
       wordBreak: "normal"
@@ -546,13 +612,8 @@ function drawContent(
     const maxLineCount = Math.max(1, Math.floor(maxHeight / lineHeight));
     const visibleLines = lines.slice(0, maxLineCount);
 
-    if (lines.length > maxLineCount && visibleLines.length > 0) {
-      const last = visibleLines[visibleLines.length - 1];
-      visibleLines[visibleLines.length - 1] = {
-        ...last,
-        text: last.text.trimEnd() + "…"
-      };
-    }
+    const offsets = lineOffsets(measureText, visibleLines);
+    const truncated = lines.length > maxLineCount && visibleLines.length > 0;
 
     const textEl = createSVGElement<SVGTextElement>("text");
     textEl.setAttribute("font-size", `${effectiveFontSize}`);
@@ -576,10 +637,17 @@ function drawContent(
       const tspan = createSVGElement<SVGTSpanElement>("tspan");
       tspan.setAttribute("x", "0");
       tspan.setAttribute("y", `${firstDy + i * lineHeight}`);
-      appendLineWithLinks(tspan, line.text, linkMatcher);
+      let [start, end] = offsets[i];
+      let suffix = "";
+      if (truncated && i === visibleLines.length - 1) {
+        end = start + line.text.trimEnd().length;
+        suffix = "…";
+      }
+      appendLineWithLinks(tspan, measureText, start, end, linkRanges, suffix);
       textEl.appendChild(tspan);
     });
 
+    enableLinkGroupHover(textEl);
     parent.appendChild(textEl);
   }
 
@@ -592,8 +660,8 @@ function drawContent(
     const maxAuthorWidth = width - padding * 2;
     const { measureText: authorMeasureText, links: authorLinks } =
       extractMarkdownLinks(authorText!);
-    const authorLinkMatcher = buildLinkMatcher(authorLinks);
-    const truncatedAuthor = truncateToOneLine(
+    const authorLinkRanges = collectLinkRanges(authorMeasureText, authorLinks);
+    const authorCut = truncateToOneLine(
       authorMeasureText,
       authorFontString,
       maxAuthorWidth
@@ -619,9 +687,17 @@ function drawContent(
       "dy",
       `${firstLineDy(authorFontString, authorLineHeight)}`
     );
-    appendLineWithLinks(tspan, truncatedAuthor, authorLinkMatcher);
+    appendLineWithLinks(
+      tspan,
+      authorMeasureText,
+      authorCut.start,
+      authorCut.end,
+      authorLinkRanges,
+      authorCut.ellipsis ? "…" : ""
+    );
     authorEl.appendChild(tspan);
 
+    enableLinkGroupHover(authorEl);
     parent.appendChild(authorEl);
   }
 }
