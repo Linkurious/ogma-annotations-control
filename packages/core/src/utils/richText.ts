@@ -343,6 +343,8 @@ interface Edit {
   insert: string;
 }
 
+type Selection = { text: string; start: number; end: number };
+
 /**
  * Toggles `format` over the `[start, end)` selection of `text` without
  * changing the visible text: the format is switched on for the whole
@@ -360,54 +362,97 @@ export function toggleFormat(
   start: number,
   end: number,
   format: RichFormat
-): { text: string; start: number; end: number } {
+): Selection {
+  return end <= start
+    ? toggleAtCaret(text, start, end, format)
+    : toggleSelection(text, start, end, format);
+}
+
+/** `toggleFormat` with an empty selection (`start` is the caret). */
+function toggleAtCaret(
+  text: string,
+  start: number,
+  end: number,
+  format: RichFormat
+): Selection {
   const marker = FORMAT_MARKERS[format];
   const len = marker.length;
 
-  if (end <= start) {
-    if (
-      text.slice(start - len, start) === marker &&
-      text.slice(end, end + len) === marker
-    ) {
-      return {
-        text: text.slice(0, start - len) + text.slice(end + len),
-        start: start - len,
-        end: end - len
-      };
-    }
-    const base = parseRichText(text, true);
-    // Caret inside a run of this format (`*hel|lo*`): remove the format
-    // from that whole run by dropping its opener and closer.
-    const formatTokens = base.tokens!.filter((t) => t.flag === format);
-    for (let k = 0; k + 1 < formatTokens.length; k++) {
-      const open = formatTokens[k];
-      const close = formatTokens[k + 1];
-      if (!open.open || close.open) continue;
-      if (open.pos + open.len > start || close.pos < start) continue;
-      const unwrapped =
-        text.slice(0, open.pos) +
-        text.slice(open.pos + open.len, close.pos) +
-        text.slice(close.pos + close.len);
-      // Only if nothing else re-pairs and changes the visible text.
-      if (parseRichText(unwrapped).plain !== base.plain) break;
-      const caret = start - open.len;
-      return { text: unwrapped, start: caret, end: caret };
-    }
-    // Insert an empty pair - unless it would fuse with neighbouring marker
-    // characters (`*hello*` + italic gives `*hello**`, read as bold). Check
-    // by typing a character into the pair and re-parsing.
-    const pair = text.slice(0, start) + marker + marker + text.slice(end);
-    const probe =
-      text.slice(0, start) + marker + "x" + marker + text.slice(end);
-    const typed = parseRichText(probe);
-    const at = base.rawToPlain![start];
-    const ok =
-      typed.plain === base.plain.slice(0, at) + "x" + base.plain.slice(at) &&
-      (typed.flags[at] & format) !== 0;
-    if (!ok) return { text, start, end };
-    return { text: pair, start: start + len, end: end + len };
+  // Caret between an empty pair (`*|*`): remove the pair.
+  if (
+    text.slice(start - len, start) === marker &&
+    text.slice(end, end + len) === marker
+  ) {
+    return {
+      text: text.slice(0, start - len) + text.slice(end + len),
+      start: start - len,
+      end: end - len
+    };
   }
 
+  const base = parseRichText(text, true);
+  const unwrapped = unwrapRunAt(text, base, start, format);
+  if (unwrapped) return unwrapped;
+
+  // Insert an empty pair - unless it would fuse with neighbouring marker
+  // characters (`*hello*` + italic gives `*hello**`, read as bold). Check
+  // by typing a character into the pair and re-parsing.
+  const before = text.slice(0, start);
+  const after = text.slice(end);
+  const typed = parseRichText(before + marker + "x" + marker + after);
+  const at = base.rawToPlain![start];
+  const ok =
+    typed.plain === base.plain.slice(0, at) + "x" + base.plain.slice(at) &&
+    (typed.flags[at] & format) !== 0;
+  if (!ok) return { text, start, end };
+  return {
+    text: before + marker + marker + after,
+    start: start + len,
+    end: end + len
+  };
+}
+
+/**
+ * Caret inside a run of `format` (`*hel|lo*`): removes the format from that
+ * whole run by dropping its opener and closer. Returns `null` when the caret
+ * isn't in such a run, or when dropping them would re-pair other markers and
+ * change the visible text.
+ */
+function unwrapRunAt(
+  text: string,
+  base: ParsedRichText,
+  caret: number,
+  format: RichFormat
+): Selection | null {
+  const tokens = base.tokens!;
+  let open: RichToken | null = null;
+  for (const token of tokens) {
+    if (token.flag !== format) continue;
+    if (open && !token.open && open.pos + open.len <= caret) {
+      if (token.pos < caret) {
+        open = null;
+        continue;
+      }
+      const unwrapped =
+        text.slice(0, open.pos) +
+        text.slice(open.pos + open.len, token.pos) +
+        text.slice(token.pos + token.len);
+      if (parseRichText(unwrapped).plain !== base.plain) return null;
+      const at = caret - open.len;
+      return { text: unwrapped, start: at, end: at };
+    }
+    open = token.open ? token : null;
+  }
+  return null;
+}
+
+/** `toggleFormat` with a non-empty selection. */
+function toggleSelection(
+  text: string,
+  start: number,
+  end: number,
+  format: RichFormat
+): Selection {
   const unchanged = { text, start, end };
   const before = parseRichText(text, true);
   const tokens = before.tokens!;
@@ -425,108 +470,190 @@ export function toggleFormat(
   const plainStart = map[start];
   const plainEnd = map[end];
   if (plainEnd <= plainStart) return unchanged;
-  let allFormatted = true;
-  for (let k = plainStart; k < plainEnd; k++) {
-    if (!(before.flags[k] & format)) {
-      allFormatted = false;
-      break;
-    }
-  }
-  const turnOn = !allFormatted;
-
-  const stateBefore = (pos: number) =>
-    tokens
-      .filter((t) => t.flag === format && t.pos + t.len <= pos)
-      .reduce((_, t) => t.open, false);
-  const activeAtStart = stateBefore(start);
-  const activeAtEnd = stateBefore(end);
+  const turnOn = !hasFormatThroughout(
+    before.flags,
+    plainStart,
+    plainEnd,
+    format
+  );
+  const activeAtStart = isActiveAt(tokens, start, format);
+  const activeAtEnd = isActiveAt(tokens, end, format);
 
   // Tokens of this format inside the selection always go.
-  const removed = new Set<RichToken>(
-    tokens.filter(
-      (t) => t.flag === format && t.pos >= start && t.pos + t.len <= end
-    )
-  );
+  const removed = new Set<RichToken>();
   const edits: Edit[] = [];
-  for (const t of removed)
-    edits.push({ from: t.pos, to: t.pos + t.len, insert: "" });
-
-  // Contiguous run of live tokens ending / starting exactly at `pos`.
-  const chainBefore = (pos: number) => {
-    const chain: RichToken[] = [];
-    for (let at = pos; ;) {
-      const t = tokens.find((x) => x.pos + x.len === at && !removed.has(x));
-      if (!t) return chain;
-      chain.push(t);
-      at = t.pos;
+  for (const t of tokens) {
+    if (t.flag === format && t.pos >= start && t.pos + t.len <= end) {
+      removed.add(t);
+      edits.push(deletion(t));
     }
-  };
-  const chainAfter = (pos: number) => {
-    const chain: RichToken[] = [];
-    for (let at = pos; ;) {
-      const t = tokens.find((x) => x.pos === at && !removed.has(x));
-      if (!t) return chain;
-      chain.push(t);
-      at = t.pos + t.len;
-    }
-  };
-  // Add an opener/closer at `pos` - or, when an adjacent token of this
-  // format would cancel/merge with it, drop that token instead.
-  const place = (pos: number, open: boolean) => {
-    const cancel = [...chainBefore(pos), ...chainAfter(pos)].find(
-      (t) => t.flag === format && t.open !== open
-    );
-    if (cancel) {
-      removed.add(cancel);
-      edits.push({ from: cancel.pos, to: cancel.pos + cancel.len, insert: "" });
-      return;
-    }
-    // A closer can't follow a space and an opener can't precede one.
-    let at = pos;
-    if (open) while (isBlank(text[at])) at++;
-    else while (isBlank(text[at - 1])) at--;
-    edits.push({ from: at, to: at, insert: marker });
-  };
-
-  if (turnOn) {
-    if (!activeAtStart) place(start, true);
-    if (!activeAtEnd) place(end, false);
-  } else {
-    if (activeAtStart) place(start, false);
-    if (activeAtEnd) place(end, true);
   }
 
-  // Apply back to front.
-  let result = text;
-  for (const e of [...edits].sort((a, b) => b.from - a.from || b.to - a.to)) {
-    result = result.slice(0, e.from) + e.insert + result.slice(e.to);
+  // Switching on: open at the start and close at the end, where the format
+  // isn't already active. Switching off: the reverse, where it is.
+  if (activeAtStart !== turnOn) {
+    edits.push(placeMarker(text, tokens, removed, start, turnOn, format));
   }
-  const shift = (pos: number, isEnd: boolean) => {
-    let delta = 0;
-    for (const e of edits) {
-      if (e.insert) {
-        if (isEnd ? e.from < pos : e.from <= pos) delta += e.insert.length;
-      } else if (e.to <= pos) delta += e.from - e.to;
-      else if (e.from < pos) delta += e.from - pos;
-    }
-    return pos + delta;
-  };
+  if (activeAtEnd !== turnOn) {
+    edits.push(placeMarker(text, tokens, removed, end, !turnOn, format));
+  }
+
+  const result = applyEdits(text, edits);
 
   // Safety net: the visible text must not change, and only the selection's
   // format may differ.
   const after = parseRichText(result);
-  if (after.plain !== before.plain) return unchanged;
+  const expected = { plainStart, plainEnd, format, turnOn };
+  if (!onlySelectionChanged(before, after, expected)) return unchanged;
+  return {
+    text: result,
+    start: shiftPosition(edits, start, false),
+    end: shiftPosition(edits, end, true)
+  };
+}
+
+/** Whether every plain character in `[from, to)` has `format`. */
+function hasFormatThroughout(
+  flags: Uint8Array,
+  from: number,
+  to: number,
+  format: RichFormat
+): boolean {
+  for (let k = from; k < to; k++) if (!(flags[k] & format)) return false;
+  return true;
+}
+
+/** Whether `format` is open at raw position `pos`: the last token of that
+ * format ending at or before `pos` is an opener. */
+function isActiveAt(
+  tokens: RichToken[],
+  pos: number,
+  format: RichFormat
+): boolean {
+  let active = false;
+  for (const t of tokens) {
+    if (t.flag === format && t.pos + t.len <= pos) active = t.open;
+  }
+  return active;
+}
+
+function deletion(token: RichToken): Edit {
+  return { from: token.pos, to: token.pos + token.len, insert: "" };
+}
+
+/** The first token not in `removed` ending (`atEnd`) or starting at `at`. */
+function liveTokenAt(
+  tokens: RichToken[],
+  removed: Set<RichToken>,
+  at: number,
+  atEnd: boolean
+): RichToken | null {
+  for (const t of tokens) {
+    if ((atEnd ? t.pos + t.len : t.pos) === at && !removed.has(t)) return t;
+  }
+  return null;
+}
+
+/**
+ * A token of `format` facing the other way (`open` false finds an opener),
+ * among the run of live tokens touching `pos`: first the ones ending there,
+ * walking backwards, then the ones starting there, walking forwards.
+ */
+function findCancelling(
+  tokens: RichToken[],
+  removed: Set<RichToken>,
+  pos: number,
+  open: boolean,
+  format: RichFormat
+): RichToken | null {
+  for (let at = pos, t; (t = liveTokenAt(tokens, removed, at, true));) {
+    if (t.flag === format && t.open !== open) return t;
+    at = t.pos;
+  }
+  for (let at = pos, t; (t = liveTokenAt(tokens, removed, at, false));) {
+    if (t.flag === format && t.open !== open) return t;
+    at = t.pos + t.len;
+  }
+  return null;
+}
+
+/**
+ * The edit adding an opener/closer of `format` at `pos` - or, when an
+ * adjacent token of that format would cancel/merge with it, the edit
+ * dropping that token instead (which is then added to `removed`).
+ */
+function placeMarker(
+  text: string,
+  tokens: RichToken[],
+  removed: Set<RichToken>,
+  pos: number,
+  open: boolean,
+  format: RichFormat
+): Edit {
+  const cancel = findCancelling(tokens, removed, pos, open, format);
+  if (cancel) {
+    removed.add(cancel);
+    return deletion(cancel);
+  }
+  // A closer can't follow a space and an opener can't precede one.
+  let at = pos;
+  if (open) while (isBlank(text[at])) at++;
+  else while (isBlank(text[at - 1])) at--;
+  return { from: at, to: at, insert: FORMAT_MARKERS[format] };
+}
+
+function compareEditsBackToFront(a: Edit, b: Edit): number {
+  return b.from - a.from || b.to - a.to;
+}
+
+/** Applies `edits` (positions in the original `text`) back to front. */
+function applyEdits(text: string, edits: Edit[]): string {
+  let result = text;
+  for (const e of edits.slice().sort(compareEditsBackToFront)) {
+    result = result.slice(0, e.from) + e.insert + result.slice(e.to);
+  }
+  return result;
+}
+
+/** Where position `pos` of the original text ends up after `edits`. An
+ * insertion exactly at `pos` moves a start (`isEnd` false) past it, but
+ * leaves an end before it. */
+function shiftPosition(edits: Edit[], pos: number, isEnd: boolean): number {
+  let delta = 0;
+  for (const e of edits) {
+    if (e.insert) {
+      if (isEnd ? e.from < pos : e.from <= pos) delta += e.insert.length;
+    } else if (e.to <= pos) delta += e.from - e.to;
+    else if (e.from < pos) delta += e.from - pos;
+  }
+  return pos + delta;
+}
+
+/**
+ * Whether `after` shows the same text as `before`, with `format` switched
+ * on (`turnOn`) or off over plain `[plainStart, plainEnd)` and every other
+ * character's format unchanged.
+ */
+function onlySelectionChanged(
+  before: ParsedRichText,
+  after: ParsedRichText,
+  expected: {
+    plainStart: number;
+    plainEnd: number;
+    format: RichFormat;
+    turnOn: boolean;
+  }
+): boolean {
+  const { plainStart, plainEnd, format, turnOn } = expected;
+  if (after.plain !== before.plain) return false;
   for (let k = 0; k < after.flags.length; k++) {
     const inSelection = k >= plainStart && k < plainEnd;
     // Blanks next to the selection may move in or out of a run (markers
     // can't touch a space); that's invisible apart from underline/strike.
     if (!inSelection && isBlank(after.plain[k])) continue;
-    const expected = inSelection
-      ? turnOn
-        ? before.flags[k] | format
-        : before.flags[k] & ~format
-      : before.flags[k];
-    if (after.flags[k] !== expected) return unchanged;
+    let flags = before.flags[k];
+    if (inSelection) flags = turnOn ? flags | format : flags & ~format;
+    if (after.flags[k] !== flags) return false;
   }
-  return { text: result, start: shift(start, false), end: shift(end, true) };
+  return true;
 }
