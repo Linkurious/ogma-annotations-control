@@ -316,6 +316,11 @@ export class TextArea {
         maxHeight && annotation.properties.height >= maxHeight;
       textAreaStyle.overflowY = needsScroll ? "auto" : "hidden";
       textAreaStyle.overflowX = "hidden";
+    } else {
+      // Fixed-dimension box: content can't grow the box, so show a scrollbar
+      // instead of overflowing past the canvas/box edges.
+      textAreaStyle.overflowY = "auto";
+      textAreaStyle.overflowX = "hidden";
     }
   }
 
