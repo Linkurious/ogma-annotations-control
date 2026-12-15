@@ -50,6 +50,11 @@ export interface ParsedRichText {
   used: number;
   /** Markdown `[label](url)` links, as ranges of `plain` (label only). */
   links: RichLink[];
+  /** Only with `detail`: the marker tokens that took effect. */
+  tokens?: RichToken[];
+  /** Only with `detail`: for each index of the raw text (and its end), the
+   * index of `plain` at that point. */
+  rawToPlain?: Int32Array;
 }
 
 export interface RichRun {
@@ -81,34 +86,61 @@ export interface RichLink {
   href: string;
 }
 
-const NBSP = "\u00a0";
-/** Characters that may end a bare URL match without belonging to it when
- * they are really the closing marker of an enclosing format. */
-const TRAILING_MARKER_CHARS = /[*_~]+$/;
+const NBSP = " ";
+/** Trailing run of a bare URL match that may hold the closing marker of an
+ * enclosing format (`**see https://x.com**.`): marker characters plus the
+ * punctuation that commonly follows a URL. */
+const URL_TAIL = /[*_~.,;:!?'"]+$/;
 
-export function parseRichText(text: string): ParsedRichText {
+/** One marker token that opened or closed a format. */
+export interface RichToken {
+  pos: number;
+  len: number;
+  flag: number;
+  open: boolean;
+}
+
+export function parseRichText(text: string, detail = false): ParsedRichText {
   if (!text || (!/[*_~\\]/.test(text) && !text.includes("]("))) {
-    return {
+    const out: ParsedRichText = {
       plain: text,
       flags: new Uint8Array(text.length),
       used: 0,
       links: []
     };
+    if (detail) {
+      out.tokens = [];
+      out.rawToPlain = Int32Array.from(
+        { length: text.length + 1 },
+        (_, k) => k
+      );
+    }
+    return out;
   }
 
-  // Positions inside bare URLs never start a marker. Trailing marker
-  // characters are left out of the protected range so that `**see
-  // https://x.com**` still closes its bold.
+  // Positions inside bare URLs never start a marker. The URL's tail (marker
+  // characters at its end, e.g. the `**` of `**see https://x.com**.`) is
+  // "close only": it may close a format opened before the URL, but never
+  // open one, so literal stars in `https://x.com/*_*` stay literal.
   const protectedAt = new Uint8Array(text.length);
+  const closeOnlyAt = new Uint8Array(text.length);
   const urls = createUrlPattern();
   let um: RegExpExecArray | null;
   while ((um = urls.exec(text)) !== null) {
-    const trimmed = um[0].replace(TRAILING_MARKER_CHARS, "");
-    protectedAt.fill(1, um.index, um.index + trimmed.length);
+    const tail = URL_TAIL.exec(um[0]);
+    const firstMarker = tail ? tail[0].search(/[*_~]/) : -1;
+    const tailStart =
+      tail && firstMarker >= 0
+        ? um.index + tail.index + firstMarker
+        : um.index + um[0].length;
+    protectedAt.fill(1, um.index, tailStart);
+    closeOnlyAt.fill(1, tailStart, um.index + um[0].length);
   }
 
   // Markdown links: the label is parsed like ordinary text (so it can
   // carry formatting), `](url)` is skipped and reported as a link range.
+  // The skipped destination is fully protected, so nothing in it can act
+  // as (or satisfy) a marker.
   const mdByStart = new Map<
     number,
     { labelEnd: number; end: number; href: string }
@@ -117,11 +149,11 @@ export function parseRichText(text: string): ParsedRichText {
   let mm: RegExpExecArray | null;
   while ((mm = md.exec(text)) !== null) {
     if (protectedAt[mm.index]) continue;
-    mdByStart.set(mm.index, {
-      labelEnd: mm.index + 1 + mm[1].length,
-      end: mm.index + mm[0].length,
-      href: mm[2]
-    });
+    const labelEnd = mm.index + 1 + mm[1].length;
+    const end = mm.index + mm[0].length;
+    mdByStart.set(mm.index, { labelEnd, end, href: mm[2] });
+    protectedAt.fill(1, labelEnd, end);
+    closeOnlyAt.fill(0, labelEnd, end);
   }
 
   // One tokenisation pass: where every marker token sits, and - per
@@ -161,6 +193,10 @@ export function parseRichText(text: string): ParsedRichText {
 
   const flags: number[] = [];
   const links: RichLink[] = [];
+  const tokens: RichToken[] | undefined = detail ? [] : undefined;
+  const rawToPlain = detail
+    ? new Int32Array(text.length + 1).fill(-1)
+    : undefined;
   let plain = "";
   let active = 0;
   let used = 0;
@@ -184,6 +220,7 @@ export function parseRichText(text: string): ParsedRichText {
 
   let i = 0;
   while (i < text.length) {
+    if (rawToPlain) rawToPlain[i] = plain.length;
     if (pending && i >= pending.labelEnd) {
       links.push({
         start: pendingStart,
@@ -213,15 +250,18 @@ export function parseRichText(text: string): ParsedRichText {
         // Closer: only if preceded by a non-space (else keep literal).
         if (!isSpace(text[i - 1])) {
           active &= ~flag;
+          tokens?.push({ pos: i, len: str.length, flag, open: false });
           i += str.length;
           continue;
         }
       } else if (
+        !closeOnlyAt[i] &&
         !isSpace(text[i + str.length]) &&
         hasCloser(flag, i + str.length)
       ) {
         active |= flag;
         used |= flag;
+        tokens?.push({ pos: i, len: str.length, flag, open: true });
         i += str.length;
         continue;
       }
@@ -236,7 +276,23 @@ export function parseRichText(text: string): ParsedRichText {
   if (pending) {
     links.push({ start: pendingStart, end: plain.length, href: pending.href });
   }
-  return { plain, flags: Uint8Array.from(flags), used, links };
+  const out: ParsedRichText = {
+    plain,
+    flags: Uint8Array.from(flags),
+    used,
+    links
+  };
+  if (rawToPlain && tokens) {
+    rawToPlain[text.length] = plain.length;
+    // Raw indices consumed without emitting (markers, escapes, link syntax)
+    // sit at the plain position where they were consumed.
+    for (let k = 1; k <= text.length; k++) {
+      if (rawToPlain[k] === -1) rawToPlain[k] = rawToPlain[k - 1];
+    }
+    out.tokens = tokens;
+    out.rawToPlain = rawToPlain;
+  }
+  return out;
 }
 
 /** Splits `plain[start, end)` into runs of identical formatting. */
@@ -257,39 +313,25 @@ export function splitRuns(
   return runs;
 }
 
-/** Length of the run of `ch` starting at `from` and going in `dir`. */
-function runLength(
-  text: string,
-  from: number,
-  dir: 1 | -1,
-  ch: string,
-  limit: number
-): number {
-  let n = 0;
-  for (let k = from; k >= 0 && k < text.length && n < limit; k += dir) {
-    if (text[k] !== ch) break;
-    n++;
-  }
-  return n;
-}
+const isBlank = (c: string | undefined) => c === " " || c === "\t";
 
-/** Do runs of marker characters of length `before`/`after` contain a
- * `marker` of its own? `*` is shared by bold (`**`) and italic (`*`), so an
- * italic marker only counts when the star run is odd (`**x**` is bold only,
- * `***x***` is bold + italic). */
-function hasMarker(marker: string, before: number, after: number): boolean {
-  return marker.length === 1
-    ? before % 2 === 1 && after % 2 === 1
-    : before >= marker.length && after >= marker.length;
+interface Edit {
+  /** Replace [from, to) with `insert` (a deletion has empty `insert`). */
+  from: number;
+  to: number;
+  insert: string;
 }
 
 /**
- * Toggles `format` around the `[start, end)` selection of `text`: if the
- * selection is already wrapped in that format's marker it is unwrapped,
- * otherwise wrapped. Returns the replacement text and the new selection.
- * Spaces/tabs at the edges of the selection are kept outside the markers
- * (a space-padded marker would not parse). With an empty selection it
- * inserts an empty marker pair and places the caret between the markers.
+ * Toggles `format` over the `[start, end)` selection of `text` without
+ * changing the visible text: the format is switched on for the whole
+ * selection unless all of it already has it, in which case it's switched
+ * off. Existing markers of that format are merged or split as needed
+ * (`**hello world**` + bold on `world` -> `**hello** world`;
+ * `*a*b` + italic on `b` -> `*ab*`). Spaces/tabs at the edges of the
+ * selection stay outside the markers. With an empty selection it inserts
+ * an empty marker pair (or removes one the caret sits in). If the edit
+ * can't be done safely the text is returned unchanged.
  */
 export function toggleFormat(
   text: string,
@@ -299,52 +341,144 @@ export function toggleFormat(
 ): { text: string; start: number; end: number } {
   const marker = FORMAT_MARKERS[format];
   const len = marker.length;
-  const ch = marker[0];
 
-  if (end > start) {
-    const raw = text.slice(start, end);
-    const lead = raw.length - raw.replace(/^[ \t]+/, "").length;
-    const trail = raw.length - raw.replace(/[ \t]+$/, "").length;
-    // Nothing but spaces selected: nothing to format.
-    if (lead >= raw.length) return { text, start, end };
-    start += lead;
-    end -= trail;
-  }
-  const selected = text.slice(start, end);
-
-  // Already wrapped just outside the selection: unwrap.
-  if (
-    end > start &&
-    hasMarker(
-      marker,
-      runLength(text, start - 1, -1, ch, Infinity),
-      runLength(text, end, 1, ch, Infinity)
-    )
-  ) {
-    return {
-      text: text.slice(0, start - len) + selected + text.slice(end + len),
-      start: start - len,
-      end: end - len
-    };
-  }
-  // Selection itself includes the markers: unwrap.
-  if (selected.length >= len * 2) {
-    const before = runLength(selected, 0, 1, ch, Infinity);
-    const after = runLength(selected, selected.length - 1, -1, ch, Infinity);
-    if (before + after < selected.length && hasMarker(marker, before, after)) {
+  if (end <= start) {
+    if (
+      text.slice(start - len, start) === marker &&
+      text.slice(end, end + len) === marker
+    ) {
       return {
-        text:
-          text.slice(0, start) +
-          selected.slice(len, selected.length - len) +
-          text.slice(end),
-        start,
-        end: end - len * 2
+        text: text.slice(0, start - len) + text.slice(end + len),
+        start: start - len,
+        end: end - len
       };
     }
+    return {
+      text: text.slice(0, start) + marker + marker + text.slice(end),
+      start: start + len,
+      end: end + len
+    };
   }
-  return {
-    text: text.slice(0, start) + marker + selected + marker + text.slice(end),
-    start: start + len,
-    end: end + len
+
+  const unchanged = { text, start, end };
+  const before = parseRichText(text, true);
+  const tokens = before.tokens!;
+  const map = before.rawToPlain!;
+
+  // The selection never starts/ends inside a marker token or in edge blanks.
+  for (const t of tokens) {
+    if (start > t.pos && start < t.pos + t.len) start = t.pos + t.len;
+    if (end > t.pos && end < t.pos + t.len) end = t.pos;
+  }
+  while (start < end && isBlank(text[start])) start++;
+  while (end > start && isBlank(text[end - 1])) end--;
+  if (end <= start) return unchanged;
+
+  const plainStart = map[start];
+  const plainEnd = map[end];
+  if (plainEnd <= plainStart) return unchanged;
+  let allFormatted = true;
+  for (let k = plainStart; k < plainEnd; k++) {
+    if (!(before.flags[k] & format)) {
+      allFormatted = false;
+      break;
+    }
+  }
+  const turnOn = !allFormatted;
+
+  const stateBefore = (pos: number) =>
+    tokens
+      .filter((t) => t.flag === format && t.pos + t.len <= pos)
+      .reduce((_, t) => t.open, false);
+  const activeAtStart = stateBefore(start);
+  const activeAtEnd = stateBefore(end);
+
+  // Tokens of this format inside the selection always go.
+  const removed = new Set<RichToken>(
+    tokens.filter(
+      (t) => t.flag === format && t.pos >= start && t.pos + t.len <= end
+    )
+  );
+  const edits: Edit[] = [];
+  for (const t of removed)
+    edits.push({ from: t.pos, to: t.pos + t.len, insert: "" });
+
+  // Contiguous run of live tokens ending / starting exactly at `pos`.
+  const chainBefore = (pos: number) => {
+    const chain: RichToken[] = [];
+    for (let at = pos; ;) {
+      const t = tokens.find((x) => x.pos + x.len === at && !removed.has(x));
+      if (!t) return chain;
+      chain.push(t);
+      at = t.pos;
+    }
   };
+  const chainAfter = (pos: number) => {
+    const chain: RichToken[] = [];
+    for (let at = pos; ;) {
+      const t = tokens.find((x) => x.pos === at && !removed.has(x));
+      if (!t) return chain;
+      chain.push(t);
+      at = t.pos + t.len;
+    }
+  };
+  // Add an opener/closer at `pos` - or, when an adjacent token of this
+  // format would cancel/merge with it, drop that token instead.
+  const place = (pos: number, open: boolean) => {
+    const cancel = [...chainBefore(pos), ...chainAfter(pos)].find(
+      (t) => t.flag === format && t.open !== open
+    );
+    if (cancel) {
+      removed.add(cancel);
+      edits.push({ from: cancel.pos, to: cancel.pos + cancel.len, insert: "" });
+      return;
+    }
+    // A closer can't follow a space and an opener can't precede one.
+    let at = pos;
+    if (open) while (isBlank(text[at])) at++;
+    else while (isBlank(text[at - 1])) at--;
+    edits.push({ from: at, to: at, insert: marker });
+  };
+
+  if (turnOn) {
+    if (!activeAtStart) place(start, true);
+    if (!activeAtEnd) place(end, false);
+  } else {
+    if (activeAtStart) place(start, false);
+    if (activeAtEnd) place(end, true);
+  }
+
+  // Apply back to front.
+  let result = text;
+  for (const e of [...edits].sort((a, b) => b.from - a.from || b.to - a.to)) {
+    result = result.slice(0, e.from) + e.insert + result.slice(e.to);
+  }
+  const shift = (pos: number, isEnd: boolean) => {
+    let delta = 0;
+    for (const e of edits) {
+      if (e.insert) {
+        if (isEnd ? e.from < pos : e.from <= pos) delta += e.insert.length;
+      } else if (e.to <= pos) delta += e.from - e.to;
+      else if (e.from < pos) delta += e.from - pos;
+    }
+    return pos + delta;
+  };
+
+  // Safety net: the visible text must not change, and only the selection's
+  // format may differ.
+  const after = parseRichText(result);
+  if (after.plain !== before.plain) return unchanged;
+  for (let k = 0; k < after.flags.length; k++) {
+    const inSelection = k >= plainStart && k < plainEnd;
+    // Blanks next to the selection may move in or out of a run (markers
+    // can't touch a space); that's invisible apart from underline/strike.
+    if (!inSelection && isBlank(after.plain[k])) continue;
+    const expected = inSelection
+      ? turnOn
+        ? before.flags[k] | format
+        : before.flags[k] & ~format
+      : before.flags[k];
+    if (after.flags[k] !== expected) return unchanged;
+  }
+  return { text: result, start: shift(start, false), end: shift(end, true) };
 }

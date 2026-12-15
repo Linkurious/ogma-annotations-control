@@ -100,3 +100,66 @@ describe("parseRichText escapes", () => {
     expect(parseRichText("C:\\temp\\new").plain).toBe("C:\\temp\\new");
   });
 });
+
+describe("second review fixes", () => {
+  it("closes a format ending in a URL followed by punctuation", () => {
+    const r = parseRichText("**go https://example.com**.");
+    expect(r.used).toBe(FORMAT_BOLD);
+    expect(r.plain).toBe("go https://example.com.");
+  });
+
+  it("keeps literal stars at the end of a URL", () => {
+    const text = "https://example.com/*_*";
+    const r = parseRichText(text);
+    expect(r.plain).toBe(text);
+    expect(r.used).toBe(0);
+  });
+
+  it("ignores markers in a markdown link destination", () => {
+    const text = "*open [link](https://example.com/*)";
+    const r = parseRichText(text);
+    expect(r.used).toBe(0);
+    expect(r.plain).toBe("*open link");
+  });
+
+  const visible = (t: string) => parseRichText(t).plain;
+
+  it("never leaks markers when a selection spans separate runs", () => {
+    const text = "**one** and **two**";
+    // Mixed selection: everything becomes bold.
+    const on = toggleFormat(text, 0, text.length, FORMAT_BOLD);
+    expect(on.text).toBe("**one and two**");
+    // Selection starting/ending inside different runs.
+    const inner = toggleFormat(text, 2, text.length - 2, FORMAT_BOLD);
+    expect(visible(inner.text)).toBe("one and two");
+    // Selection of only the bold words, via two selections, unwraps cleanly.
+    const off = toggleFormat("**one and two**", 0, 15, FORMAT_BOLD);
+    expect(off.text).toBe("one and two");
+  });
+
+  it("splits an existing run instead of nesting markers", () => {
+    const r = toggleFormat("**hello world**", 8, 13, FORMAT_BOLD);
+    expect(r.text).toBe("**hello** world");
+  });
+
+  it("merges with an adjacent run of the same format", () => {
+    const r = toggleFormat("*a*b", 3, 4, FORMAT_ITALIC);
+    expect(r.text).toBe("*ab*");
+    const p = parseRichText(r.text);
+    expect(p.plain).toBe("ab");
+    expect(Array.from(p.flags)).toEqual([FORMAT_ITALIC, FORMAT_ITALIC]);
+  });
+
+  it("formats part of a differently formatted run", () => {
+    const r = toggleFormat("**hello world**", 8, 13, FORMAT_ITALIC);
+    const p = parseRichText(r.text);
+    expect(p.plain).toBe("hello world");
+    expect(p.flags[7]).toBe(FORMAT_BOLD | FORMAT_ITALIC);
+    expect(p.flags[2]).toBe(FORMAT_BOLD);
+  });
+
+  it("returns the new selection over the same visible text", () => {
+    const r = toggleFormat("**hello world**", 8, 13, FORMAT_BOLD);
+    expect(r.text.slice(r.start, r.end)).toBe("world");
+  });
+});
