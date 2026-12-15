@@ -124,23 +124,17 @@ export function parseRichText(text: string, detail = false): ParsedRichText {
   // open one, so literal stars in `https://x.com/*_*` stay literal.
   const protectedAt = new Uint8Array(text.length);
   const closeOnlyAt = new Uint8Array(text.length);
-  const urls = createUrlPattern();
-  let um: RegExpExecArray | null;
-  while ((um = urls.exec(text)) !== null) {
-    const tail = URL_TAIL.exec(um[0]);
-    const firstMarker = tail ? tail[0].search(/[*_~]/) : -1;
-    const tailStart =
-      tail && firstMarker >= 0
-        ? um.index + tail.index + firstMarker
-        : um.index + um[0].length;
-    protectedAt.fill(1, um.index, tailStart);
-    closeOnlyAt.fill(1, tailStart, um.index + um[0].length);
-  }
 
   // Markdown links: the label is parsed like ordinary text (so it can
   // carry formatting), `](url)` is skipped and reported as a link range.
   // The skipped destination is fully protected, so nothing in it can act
   // as (or satisfy) a marker.
+  const urlRanges: Array<[number, number]> = [];
+  const urls = createUrlPattern();
+  let um: RegExpExecArray | null;
+  while ((um = urls.exec(text)) !== null) {
+    urlRanges.push([um.index, um.index + um[0].length]);
+  }
   const mdByStart = new Map<
     number,
     { labelEnd: number; end: number; href: string }
@@ -148,12 +142,39 @@ export function parseRichText(text: string, detail = false): ParsedRichText {
   const md = createMarkdownLinkPattern();
   let mm: RegExpExecArray | null;
   while ((mm = md.exec(text)) !== null) {
-    if (protectedAt[mm.index]) continue;
+    // A link that starts inside a bare URL is just part of that URL.
+    if (urlRanges.some(([from, to]) => from < mm!.index && mm!.index < to))
+      continue;
     const labelEnd = mm.index + 1 + mm[1].length;
-    const end = mm.index + mm[0].length;
-    mdByStart.set(mm.index, { labelEnd, end, href: mm[2] });
-    protectedAt.fill(1, labelEnd, end);
-    closeOnlyAt.fill(0, labelEnd, end);
+    mdByStart.set(mm.index, {
+      labelEnd,
+      end: mm.index + mm[0].length,
+      href: mm[2]
+    });
+  }
+
+  // Positions inside bare URLs never start a marker. The URL's tail (marker
+  // characters at its end, e.g. the `**` of `**see https://x.com**.`) is
+  // "close only": it may close a format opened before the URL, but never
+  // open one, so literal stars in `https://x.com/*_*` stay literal.
+  // A URL inside a link label stops at the label's end.
+  for (const [from, rawTo] of urlRanges) {
+    let to = rawTo;
+    for (const [start, link] of mdByStart) {
+      if (from > start && from < link.labelEnd && to > link.labelEnd) {
+        to = link.labelEnd;
+      }
+    }
+    const tail = URL_TAIL.exec(text.slice(from, to));
+    const firstMarker = tail ? tail[0].search(/[*_~]/) : -1;
+    const tailStart =
+      tail && firstMarker >= 0 ? from + tail.index + firstMarker : to;
+    protectedAt.fill(1, from, tailStart);
+    closeOnlyAt.fill(1, tailStart, to);
+  }
+  for (const link of mdByStart.values()) {
+    protectedAt.fill(1, link.labelEnd, link.end);
+    closeOnlyAt.fill(0, link.labelEnd, link.end);
   }
 
   // One tokenisation pass: where every marker token sits, and - per
@@ -353,11 +374,20 @@ export function toggleFormat(
         end: end - len
       };
     }
-    return {
-      text: text.slice(0, start) + marker + marker + text.slice(end),
-      start: start + len,
-      end: end + len
-    };
+    // Insert an empty pair - unless it would fuse with neighbouring marker
+    // characters (`*hello*` + italic gives `*hello**`, read as bold). Check
+    // by typing a character into the pair and re-parsing.
+    const pair = text.slice(0, start) + marker + marker + text.slice(end);
+    const probe =
+      text.slice(0, start) + marker + "x" + marker + text.slice(end);
+    const base = parseRichText(text, true);
+    const typed = parseRichText(probe);
+    const at = base.rawToPlain![start];
+    const ok =
+      typed.plain === base.plain.slice(0, at) + "x" + base.plain.slice(at) &&
+      (typed.flags[at] & format) !== 0;
+    if (!ok) return { text, start, end };
+    return { text: pair, start: start + len, end: end + len };
   }
 
   const unchanged = { text, start, end };

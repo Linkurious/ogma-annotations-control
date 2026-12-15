@@ -163,3 +163,26 @@ describe("second review fixes", () => {
     expect(r.text.slice(r.start, r.end)).toBe("world");
   });
 });
+
+describe("third review fixes", () => {
+  it("formats a bare URL inside a markdown link label", () => {
+    const r = parseRichText("[**go https://example.com**](https://target.com)");
+    expect(r.plain).toBe("go https://example.com");
+    expect(r.used).toBe(FORMAT_BOLD);
+    expect(r.links[0].href).toBe("https://target.com");
+  });
+
+  it("does not insert a pair that fuses with adjacent markers", () => {
+    const r = toggleFormat("*hello*", 7, 7, FORMAT_ITALIC);
+    expect(r.text).toBe("*hello*");
+    // After a bold run the pair is fine: `**hello**` + `*x*` still parses.
+    const bold = toggleFormat("**hello**", 9, 9, FORMAT_ITALIC);
+    expect(bold.text).toBe("**hello****");
+    expect(bold.start).toBe(10);
+  });
+
+  it("still inserts a pair at a clean caret position", () => {
+    expect(toggleFormat("ab ", 3, 3, FORMAT_BOLD).text).toBe("ab ****");
+    expect(toggleFormat("a b", 2, 2, FORMAT_ITALIC).text).toBe("a **b");
+  });
+});
