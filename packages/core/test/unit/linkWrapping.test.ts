@@ -70,3 +70,25 @@ describe("links split across lines or truncated", () => {
     expect(anchors[0].getAttribute("href")).toBe("https://target.com");
   });
 });
+
+describe("hovering a link split across lines", () => {
+  it("highlights every piece of the link, and only that link", () => {
+    const root = render(`${URL} and https://other.com`, 120, 400);
+    const anchors = Array.from(root.querySelectorAll("a"));
+    const mine = anchors.filter((a) => a.getAttribute("href") === URL);
+    const other = anchors.filter((a) => a.getAttribute("href") !== URL);
+    expect(mine.length).toBeGreaterThan(1);
+    const over = new MouseEvent("mouseover", { bubbles: true });
+    mine[0].dispatchEvent(over);
+    expect(
+      mine.every((a) => a.classList.contains("ogma-annotation-link-hover"))
+    ).toBe(true);
+    expect(
+      other.some((a) => a.classList.contains("ogma-annotation-link-hover"))
+    ).toBe(false);
+    mine[0].dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+    expect(
+      mine.some((a) => a.classList.contains("ogma-annotation-link-hover"))
+    ).toBe(false);
+  });
+});

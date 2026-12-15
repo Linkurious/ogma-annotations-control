@@ -331,6 +331,27 @@ function collectLinkRanges(
   return ranges.sort((m, n) => m.start - n.start);
 }
 
+const LINK_GROUP_ATTR = "data-link-group";
+const LINK_HOVER_CLASS = "ogma-annotation-link-hover";
+
+/** A link wrapped over several lines is several `<a>` elements, and CSS
+ * `:hover` only reaches the one under the pointer. Mirror the hover onto
+ * every piece sharing its group id so the whole link underlines together. */
+function enableLinkGroupHover(textEl: SVGTextElement): void {
+  const setHover = (evt: Event, on: boolean) => {
+    const anchor = (evt.target as Element | null)?.closest?.(
+      `a[${LINK_GROUP_ATTR}]`
+    );
+    if (!anchor) return;
+    const group = anchor.getAttribute(LINK_GROUP_ATTR);
+    textEl
+      .querySelectorAll(`a[${LINK_GROUP_ATTR}="${group}"]`)
+      .forEach((a) => a.classList.toggle(LINK_HOVER_CLASS, on));
+  };
+  textEl.addEventListener("mouseover", (evt) => setHover(evt, true));
+  textEl.addEventListener("mouseout", (evt) => setHover(evt, false));
+}
+
 /** Appends `text[lineStart, lineEnd)` - one wrapped line - to `tspan`: plain
  * text nodes interleaved with real SVG `<a>` elements for the parts of
  * each range of `ranges` that fall on this line (each carrying the range's
@@ -357,6 +378,9 @@ function appendLineWithLinks(
     a.setAttribute("target", "_blank");
     a.setAttribute("rel", "noopener noreferrer");
     a.setAttribute("class", ANNOTATION_LINK_CLASS);
+    // Pieces of one link on different lines share an id, so hovering one
+    // can highlight them all (see enableLinkGroupHover).
+    a.setAttribute(LINK_GROUP_ATTR, `${ranges.indexOf(range)}`);
     a.textContent = range.glued ? piece.replace(/\u00a0/g, " ") : piece;
     tspan.appendChild(a);
     pos = to;
@@ -596,6 +620,7 @@ function drawContent(
       textEl.appendChild(tspan);
     });
 
+    enableLinkGroupHover(textEl);
     parent.appendChild(textEl);
   }
 
@@ -645,6 +670,7 @@ function drawContent(
     );
     authorEl.appendChild(tspan);
 
+    enableLinkGroupHover(authorEl);
     parent.appendChild(authorEl);
   }
 }
