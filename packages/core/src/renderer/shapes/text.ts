@@ -381,8 +381,19 @@ function appendLineWithLinks(
   suffix = ""
 ): void {
   let pos = lineStart;
-  for (const range of ranges) {
-    if (range.end <= lineStart || range.start >= lineEnd) continue;
+  // `ranges` is sorted and non-overlapping, so binary-search the first one
+  // reaching this line and stop at the first one past it, instead of
+  // visiting every range for every line.
+  let lo = 0;
+  let hi = ranges.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (ranges[mid].end <= lineStart) lo = mid + 1;
+    else hi = mid;
+  }
+  for (let index = lo; index < ranges.length; index++) {
+    const range = ranges[index];
+    if (range.start >= lineEnd) break;
     const from = Math.max(range.start, lineStart);
     const to = Math.min(range.end, lineEnd);
     if (from > pos) {
@@ -396,7 +407,7 @@ function appendLineWithLinks(
     a.setAttribute("class", ANNOTATION_LINK_CLASS);
     // Pieces of one link on different lines share an id, so hovering one
     // can highlight them all (see enableLinkGroupHover).
-    a.setAttribute(LINK_GROUP_ATTR, `${ranges.indexOf(range)}`);
+    a.setAttribute(LINK_GROUP_ATTR, `${index}`);
     a.textContent = range.glued ? piece.replace(/\u00a0/g, " ") : piece;
     tspan.appendChild(a);
     pos = to;

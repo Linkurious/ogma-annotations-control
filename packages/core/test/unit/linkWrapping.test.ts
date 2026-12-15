@@ -117,3 +117,20 @@ describe("bare URLs next to markdown links", () => {
     expect(hrefs).toEqual(["https://one.com", "https://target.com"]);
   });
 });
+
+describe("many links", () => {
+  it("renders link-heavy notes with a distinct group per link", () => {
+    const content = Array.from(
+      { length: 300 },
+      (_, i) => `https://example.com/${i}`
+    ).join("\n");
+    const t0 = performance.now();
+    const root = render(content, 300, 100000);
+    expect(performance.now() - t0).toBeLessThan(2000);
+    const anchors = Array.from(root.querySelectorAll("a"));
+    expect(anchors.length).toBe(300);
+    expect(
+      new Set(anchors.map((a) => a.getAttribute("data-link-group"))).size
+    ).toBe(300);
+  });
+});
