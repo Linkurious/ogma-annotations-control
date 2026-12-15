@@ -23,6 +23,13 @@ const DEFAULT_MIN_HEIGHT = 50;
 
 export class TextArea {
   private layer: Overlay;
+  // The visible editor box. The overlay's own element (`layer.element`) is
+  // only an anchor at the annotation's center: Ogma owns its `transform`
+  // (and rewrites it on every view change), rotating it with the graph.
+  // Text and comment boxes are drawn screen-aligned (see
+  // `getScreenAlignedTransform`), so this box undoes that rotation and
+  // offsets itself by half its size from the anchor.
+  private editor: HTMLElement;
   private textarea: HTMLTextAreaElement;
   private sendButton: HTMLButtonElement | null = null;
   public isFocused: boolean;
@@ -49,7 +56,7 @@ export class TextArea {
       state.options?.textPlaceholder ||
       "Enter text";
 
-    // Resolve fixedSize before getPosition/getSize since both read this.fixedSize.
+    // Resolve fixedSize before creating the overlay: it picks `scaled` below.
     // fixedSize overlays use scaled:false (screen-pixel space) to avoid the browser
     // minimum-font-size trap: with scaled:true the CSS font becomes fontSize/zoom,
     // browsers clamp that to ~10 px, then scale(zoom) blows it up.
@@ -60,11 +67,10 @@ export class TextArea {
       annotationData.properties.style?.fixedSize ?? defaults.fixedSize ?? false;
 
     const position = this.getPosition();
-    const size = this.getSize();
 
     this.layer = this.ogma.layers.addOverlay(
       {
-        element: `<div class="ogma-annotation-text-editor">
+        element: `<div class="ogma-annotation-text-editor-anchor"><div class="ogma-annotation-text-editor">
           <textarea wrap="on" name="annotation-text--input" spellcheck="false" placeholder="${placeholderText}"></textarea>
           ${
             showSendButton
@@ -73,9 +79,8 @@ export class TextArea {
           </button>`
               : ""
           }
-        </div>`,
+        </div></div>`,
         position,
-        size,
         // fixedSize annotations must not be scaled by Ogma's zoom transform.
         // Non-fixedSize annotations live in graph space and scale naturally.
         scaled: !this.fixedSize
@@ -91,13 +96,16 @@ export class TextArea {
     // layer paints over this one regardless of its higher LAYERS index,
     // leaving the connector visually on top of the box while editing.
     this.layer.moveToTop();
-    this.textarea = this.layer.element.querySelector("textarea")!;
+    this.editor = this.layer.element.querySelector(
+      ".ogma-annotation-text-editor"
+    )!;
+    this.textarea = this.editor.querySelector("textarea")!;
     this.textarea.setAttribute("wrap", "on");
     this.textarea.setAttribute("spellcheck", "false");
     this.textarea.value = annotationData.properties.content || "";
 
     if (showSendButton) {
-      this.sendButton = this.layer.element.querySelector(".ogma-send-button")!;
+      this.sendButton = this.editor.querySelector(".ogma-send-button")!;
       this.sendButton.addEventListener("click", this.onSendClick);
       this.updateSendButtonState();
     }
@@ -116,6 +124,7 @@ export class TextArea {
     this.textarea.addEventListener("drag", this.onMouseEvent);
     this.updateStyle();
     this.updatePosition();
+    this.updateSize();
     this.textarea.focus();
 
     this.unsubscribe = this.store.subscribe(
@@ -147,34 +156,32 @@ export class TextArea {
     return annotation as Text | undefined;
   }
 
+  /** The overlay anchor: the annotation's center, in graph space. */
   private getPosition() {
-    const annotation = this.getAnnotation() as Text | undefined;
+    const annotation = this.getAnnotation();
     if (!annotation) return { x: 0, y: 0 };
+    const [cx, cy] = annotation.geometry.coordinates as [number, number];
+    return { x: cx, y: cy };
+  }
 
+  /**
+   * Top-left corner of the editor box relative to the anchor, in the
+   * overlay's CSS units: graph units for non-fixedSize (scaled:true),
+   * screen pixels for fixedSize (scaled:false) - the same units as the
+   * annotation's width/height in each case, so no zoom factor is needed.
+   */
+  private getOffset() {
+    const annotation = this.getAnnotation();
+    if (!annotation) return { x: 0, y: 0 };
     const style = annotation.properties.style as CommentStyle | undefined;
     const maxHeight = style?.maxHeight;
-    const zoom = this.store.getState().zoom;
-    const borderWidth = getBorderWidth(annotation);
-
-    // Get center coordinates (in graph space)
-    const [cx, cy] = annotation.geometry.coordinates as [number, number];
-
+    const borderWidth = getBorderWidth(annotation as Text);
     const width = annotation.properties.width;
     let height = annotation.properties.height;
-
-    // Cap height at maxHeight for position calculation (in graph space)
-    if (maxHeight) {
-      height = Math.min(height, maxHeight);
-    }
-
-    // Use this.fixedSize (set in constructor from style + defaults) so comments
-    // without an explicit fixedSize in their style still get the correct scale.
-    const scale = this.fixedSize ? 1 / zoom : 1;
-
-    // Calculate top-left corner from center
+    if (maxHeight) height = Math.min(height, maxHeight);
     return {
-      x: cx - (width * scale) / 2 + borderWidth * scale,
-      y: cy - (height * scale) / 2 + borderWidth * scale
+      x: -width / 2 + borderWidth,
+      y: -height / 2 + borderWidth
     };
   }
 
@@ -232,7 +239,7 @@ export class TextArea {
       fontWeight
     } = annotation.properties.style || defaults;
     const textArea = this.textarea;
-    const editorEl = this.layer.element as HTMLElement;
+    const editorEl = this.editor;
 
     // effectiveScale is 1 for both paths: fixedSize (scaled:false) uses screen pixels
     // directly; non-fixedSize (scaled:true) passes graph units and Ogma applies zoom.
@@ -249,8 +256,14 @@ export class TextArea {
     editorStyle.background = background || "transparent";
     editorStyle.borderRadius = `${(borderRadius || 0) * effectiveScale}px`;
     editorStyle.padding = `${scaledPadding}px`;
-    editorStyle.transformOrigin = "center";
-    editorStyle.transform = `rotate(${this.store.getState().rotation}rad)`;
+    // Undo the graph rotation Ogma applies to the anchor, pivoting on the
+    // anchor (the annotation's center) so the box stays centered on it.
+    const offset = this.getOffset();
+    editorStyle.position = "absolute";
+    editorStyle.left = "0";
+    editorStyle.top = "0";
+    editorStyle.transformOrigin = "0 0";
+    editorStyle.transform = `rotate(${this.store.getState().rotation}rad) translate(${offset.x}px, ${offset.y}px)`;
 
     // Add shadow for comments (matching SVG shadow)
     if (annotation.properties.type === "comment") {
@@ -318,6 +331,12 @@ export class TextArea {
 
   private updatePosition() {
     this.layer.setPosition(this.getPosition());
+  }
+
+  private updateSize() {
+    const { width, height } = this.getSize();
+    this.editor.style.width = `${width}px`;
+    this.editor.style.height = `${height}px`;
   }
 
   private onFocus = () => {
@@ -432,8 +451,8 @@ export class TextArea {
 
     // If height changed, update the layer size and position
     if (isFixedSize && Math.abs(annotation.properties.height - newHeight) > 1) {
-      this.layer.setSize(this.getSize());
-      this.layer.setPosition(this.getPosition());
+      this.updateSize();
+      this.updatePosition();
     }
 
     this.store.getState().applyLiveUpdate(this.annotation, update);
@@ -443,7 +462,7 @@ export class TextArea {
     this.updateContent();
     this.updateStyle();
     this.updatePosition();
-    this.layer.setSize(this.getSize());
+    this.updateSize();
     this.updateSendButtonState();
   };
 
@@ -472,7 +491,7 @@ export class TextArea {
     if (!this.getAnnotation()) return;
     this.updateStyle();
     this.updatePosition();
-    this.layer.setSize(this.getSize());
+    this.updateSize();
   };
 
   destroy() {
