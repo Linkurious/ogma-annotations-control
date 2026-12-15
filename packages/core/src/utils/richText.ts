@@ -395,16 +395,16 @@ class PlainTextBuilder {
       used: this.used,
       links: this.links
     };
-    const { rawToPlain, tokens, rawLength } = this;
-    if (rawToPlain && tokens) {
-      rawToPlain[rawLength] = this.plain.length;
+    if (this.rawToPlain && this.tokens) {
+      const map = this.rawToPlain;
+      map[this.rawLength] = this.plain.length;
       // Raw indices consumed without emitting (markers, escapes, link
       // syntax) sit at the plain position where they were consumed.
-      for (let k = 1; k <= rawLength; k++) {
-        if (rawToPlain[k] === -1) rawToPlain[k] = rawToPlain[k - 1];
+      for (let k = 1; k <= this.rawLength; k++) {
+        if (map[k] === -1) map[k] = map[k - 1];
       }
-      out.tokens = tokens;
-      out.rawToPlain = rawToPlain;
+      out.tokens = this.tokens;
+      out.rawToPlain = map;
     }
     return out;
   }
