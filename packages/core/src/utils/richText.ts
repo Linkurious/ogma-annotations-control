@@ -100,67 +100,157 @@ export interface RichToken {
   open: boolean;
 }
 
+/** A markdown link found in the raw text: `[` at its start key, the label
+ * ends at `labelEnd` (the `]`), the whole `[label](href)` at `end`. */
+interface MarkdownLinkSpan {
+  labelEnd: number;
+  end: number;
+  href: string;
+}
+
 export function parseRichText(text: string, detail = false): ParsedRichText {
   if (!text || (!/[*_~\\]/.test(text) && !text.includes("]("))) {
-    const out: ParsedRichText = {
-      plain: text,
-      flags: new Uint8Array(text.length),
-      used: 0,
-      links: []
-    };
-    if (detail) {
-      out.tokens = [];
-      out.rawToPlain = Int32Array.from(
-        { length: text.length + 1 },
-        (_, k) => k
-      );
-    }
-    return out;
+    return unformatted(text, detail);
   }
 
-  // Positions inside bare URLs never start a marker. The URL's tail (marker
-  // characters at its end, e.g. the `**` of `**see https://x.com**.`) is
-  // "close only": it may close a format opened before the URL, but never
-  // open one, so literal stars in `https://x.com/*_*` stay literal.
-  const protectedAt = new Uint8Array(text.length);
-  const closeOnlyAt = new Uint8Array(text.length);
+  const urlRanges = findUrlRanges(text);
+  const linksByStart = findMarkdownLinks(text, urlRanges);
+  const { protectedAt, closeOnlyAt } = protectRanges(
+    text,
+    urlRanges,
+    linksByStart
+  );
+  const closers = findClosers(text, protectedAt);
 
-  // Markdown links: the label is parsed like ordinary text (so it can
-  // carry formatting), `](url)` is skipped and reported as a link range.
-  // The skipped destination is fully protected, so nothing in it can act
-  // as (or satisfy) a marker.
-  const urlRanges: Array<[number, number]> = [];
-  const urls = createUrlPattern();
-  let um: RegExpExecArray | null;
-  while ((um = urls.exec(text)) !== null) {
-    urlRanges.push([um.index, um.index + um[0].length]);
-  }
-  const mdByStart = new Map<
-    number,
-    { labelEnd: number; end: number; href: string }
-  >();
-  const md = createMarkdownLinkPattern();
-  let mm: RegExpExecArray | null;
-  while ((mm = md.exec(text)) !== null) {
-    // A link that starts inside a bare URL is just part of that URL.
-    if (urlRanges.some(([from, to]) => from < mm!.index && mm!.index < to))
+  const out = new PlainTextBuilder(text.length, detail);
+  let link: MarkdownLinkSpan | null = null;
+  let i = 0;
+  while (i < text.length) {
+    out.mark(i);
+    if (link && i >= link.labelEnd) {
+      out.endLink(link.href);
+      i = link.end;
+      link = null;
       continue;
-    const labelEnd = mm.index + 1 + mm[1].length;
-    mdByStart.set(mm.index, {
-      labelEnd,
-      end: mm.index + mm[0].length,
-      href: mm[2]
+    }
+    if (!link && !protectedAt[i] && linksByStart.has(i)) {
+      link = linksByStart.get(i)!;
+      out.startLink();
+      i++; // the "["
+      continue;
+    }
+    if (isEscapeAt(text, i, protectedAt)) {
+      out.emit(text[i + 1]);
+      i += 2;
+      continue;
+    }
+    const m = protectedAt[i] ? null : markerAt(text, i);
+    if (!m) {
+      out.emit(text[i]);
+      i++;
+      continue;
+    }
+    const [str, flag] = m;
+    if (out.active & flag) {
+      // Closer: only if preceded by a non-space (else keep literal).
+      if (!isSpace(text[i - 1])) {
+        out.toggle(i, str.length, flag, false);
+        i += str.length;
+        continue;
+      }
+    } else if (
+      !closeOnlyAt[i] &&
+      !isSpace(text[i + str.length]) &&
+      hasCloserAfter(closers, flag, i + str.length)
+    ) {
+      out.toggle(i, str.length, flag, true);
+      i += str.length;
+      continue;
+    }
+    // Literal marker characters.
+    for (let k = 0; k < str.length; k++) out.emit(str[k]);
+    i += str.length;
+  }
+  if (link) out.endLink(link.href);
+  return out.result();
+}
+
+/** The parse result of a text without any markup. */
+function unformatted(text: string, detail: boolean): ParsedRichText {
+  const out: ParsedRichText = {
+    plain: text,
+    flags: new Uint8Array(text.length),
+    used: 0,
+    links: []
+  };
+  if (detail) {
+    const rawToPlain = new Int32Array(text.length + 1);
+    for (let k = 0; k <= text.length; k++) rawToPlain[k] = k;
+    out.tokens = [];
+    out.rawToPlain = rawToPlain;
+  }
+  return out;
+}
+
+/** `[from, to)` of every bare URL in `text`. */
+function findUrlRanges(text: string): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
+  const urls = createUrlPattern();
+  let m: RegExpExecArray | null;
+  while ((m = urls.exec(text)) !== null) {
+    ranges.push([m.index, m.index + m[0].length]);
+  }
+  return ranges;
+}
+
+function isStrictlyInside(
+  ranges: Array<[number, number]>,
+  pos: number
+): boolean {
+  for (const [from, to] of ranges) if (from < pos && pos < to) return true;
+  return false;
+}
+
+/** Markdown `[label](url)` links by the position of their `[`. A link that
+ * starts inside a bare URL is just part of that URL. */
+function findMarkdownLinks(
+  text: string,
+  urlRanges: Array<[number, number]>
+): Map<number, MarkdownLinkSpan> {
+  const links = new Map<number, MarkdownLinkSpan>();
+  const md = createMarkdownLinkPattern();
+  let m: RegExpExecArray | null;
+  while ((m = md.exec(text)) !== null) {
+    if (isStrictlyInside(urlRanges, m.index)) continue;
+    links.set(m.index, {
+      labelEnd: m.index + 1 + m[1].length,
+      end: m.index + m[0].length,
+      href: m[2]
     });
   }
+  return links;
+}
 
-  // Positions inside bare URLs never start a marker. The URL's tail (marker
-  // characters at its end, e.g. the `**` of `**see https://x.com**.`) is
-  // "close only": it may close a format opened before the URL, but never
-  // open one, so literal stars in `https://x.com/*_*` stay literal.
-  // A URL inside a link label stops at the label's end.
-  for (const [from, rawTo] of urlRanges) {
-    let to = rawTo;
-    for (const [start, link] of mdByStart) {
+/**
+ * Where markers may not act. Positions inside bare URLs never start a
+ * marker. A URL's tail (marker characters at its end, e.g. the `**` of
+ * `**see https://x.com**.`) is "close only": it may close a format opened
+ * before the URL, but never open one, so literal stars in
+ * `https://x.com/*_*` stay literal. A URL inside a link label stops at the
+ * label's end. A link's `](url)` destination is fully protected, so
+ * nothing in it can act as (or satisfy) a marker; its label is parsed like
+ * ordinary text.
+ */
+function protectRanges(
+  text: string,
+  urlRanges: Array<[number, number]>,
+  linksByStart: Map<number, MarkdownLinkSpan>
+): { protectedAt: Uint8Array; closeOnlyAt: Uint8Array } {
+  const protectedAt = new Uint8Array(text.length);
+  const closeOnlyAt = new Uint8Array(text.length);
+  for (const [from, urlEnd] of urlRanges) {
+    let to = urlEnd;
+    for (const [start, link] of linksByStart) {
       if (from > start && from < link.labelEnd && to > link.labelEnd) {
         to = link.labelEnd;
       }
@@ -172,148 +262,152 @@ export function parseRichText(text: string, detail = false): ParsedRichText {
     protectedAt.fill(1, from, tailStart);
     closeOnlyAt.fill(1, tailStart, to);
   }
-  for (const link of mdByStart.values()) {
+  for (const link of linksByStart.values()) {
     protectedAt.fill(1, link.labelEnd, link.end);
     closeOnlyAt.fill(0, link.labelEnd, link.end);
   }
+  return { protectedAt, closeOnlyAt };
+}
 
-  // One tokenisation pass: where every marker token sits, and - per
-  // format - the positions that could close it. Keeps opener lookups O(log n)
-  // instead of rescanning the remaining text for each opener.
+/** Whether `text[i]` is a `\` escaping the next character. */
+function isEscapeAt(text: string, i: number, protectedAt: Uint8Array) {
+  return !protectedAt[i] && text[i] === "\\" && isEscapable(text[i + 1]);
+}
+
+/**
+ * One tokenisation pass: for each format, the ascending positions of the
+ * marker tokens that could close it (not after a space). Lets an opener
+ * check for a closer in O(log n) instead of rescanning the rest of the text.
+ */
+function findClosers(
+  text: string,
+  protectedAt: Uint8Array
+): Map<number, number[]> {
   const closers = new Map<number, number[]>();
   for (let k = 0; k < text.length;) {
-    if (!protectedAt[k] && text[k] === "\\" && isEscapable(text[k + 1])) {
+    if (isEscapeAt(text, k, protectedAt)) {
       k += 2;
       continue;
     }
-    const t = protectedAt[k] ? null : markerAt(text, k);
-    if (!t) {
+    const m = protectedAt[k] ? null : markerAt(text, k);
+    if (!m) {
       k++;
       continue;
     }
     if (!isSpace(text[k - 1])) {
-      const list = closers.get(t[1]) ?? [];
-      list.push(k);
-      closers.set(t[1], list);
+      const list = closers.get(m[1]);
+      if (list) list.push(k);
+      else closers.set(m[1], [k]);
     }
-    k += t[0].length;
+    k += m[0].length;
   }
-  /** Is there a valid closer strictly after `from`? */
-  const hasCloser = (flag: number, from: number): boolean => {
-    const list = closers.get(flag);
-    if (!list) return false;
-    let lo = 0;
-    let hi = list.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (list[mid] > from) hi = mid;
-      else lo = mid + 1;
+  return closers;
+}
+
+/** Whether a closer of `flag` sits strictly after `from` (binary search). */
+function hasCloserAfter(
+  closers: Map<number, number[]>,
+  flag: number,
+  from: number
+): boolean {
+  const list = closers.get(flag);
+  if (!list) return false;
+  let lo = 0;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (list[mid] > from) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo < list.length;
+}
+
+/** Accumulates the plain text, its flags and links while `parseRichText`
+ * walks the raw text. */
+class PlainTextBuilder {
+  /** Formats open at the current position. */
+  public active = 0;
+  private plain = "";
+  private flags: number[] = [];
+  private used = 0;
+  private links: RichLink[] = [];
+  private tokens: RichToken[] | undefined;
+  private rawToPlain: Int32Array | undefined;
+  private inLabel = false;
+  private labelStart = 0;
+  private lastWasGlue = false;
+
+  constructor(
+    private rawLength: number,
+    detail: boolean
+  ) {
+    if (detail) {
+      this.tokens = [];
+      this.rawToPlain = new Int32Array(rawLength + 1).fill(-1);
     }
-    return lo < list.length;
-  };
+  }
 
-  const flags: number[] = [];
-  const links: RichLink[] = [];
-  const tokens: RichToken[] | undefined = detail ? [] : undefined;
-  const rawToPlain = detail
-    ? new Int32Array(text.length + 1).fill(-1)
-    : undefined;
-  let plain = "";
-  let active = 0;
-  let used = 0;
-  let pending: { labelEnd: number; end: number; href: string } | null = null;
-  let pendingStart = 0;
-  let lastWasGlue = false;
+  /** Records that raw index `i` maps to the current plain position. */
+  mark(i: number) {
+    if (this.rawToPlain) this.rawToPlain[i] = this.plain.length;
+  }
 
-  const emit = (ch: string) => {
+  emit(ch: string) {
     // Inside a link label, whitespace is glued (non-breaking) so the whole
     // label wraps as one unit, and runs of it collapse to one.
-    if (pending && /\s/.test(ch)) {
-      if (lastWasGlue) return;
-      lastWasGlue = true;
-      plain += NBSP;
+    if (this.inLabel && /\s/.test(ch)) {
+      if (this.lastWasGlue) return;
+      this.lastWasGlue = true;
+      this.plain += NBSP;
     } else {
-      lastWasGlue = false;
-      plain += ch;
+      this.lastWasGlue = false;
+      this.plain += ch;
     }
-    flags.push(active);
-  };
+    this.flags.push(this.active);
+  }
 
-  let i = 0;
-  while (i < text.length) {
-    if (rawToPlain) rawToPlain[i] = plain.length;
-    if (pending && i >= pending.labelEnd) {
-      links.push({
-        start: pendingStart,
-        end: plain.length,
-        href: pending.href
-      });
-      i = pending.end;
-      pending = null;
-      continue;
+  /** A marker token at raw `pos` opening (or closing) `flag`. */
+  toggle(pos: number, len: number, flag: number, open: boolean) {
+    if (open) {
+      this.active |= flag;
+      this.used |= flag;
+    } else {
+      this.active &= ~flag;
     }
-    if (!pending && !protectedAt[i] && mdByStart.has(i)) {
-      pending = mdByStart.get(i)!;
-      pendingStart = plain.length;
-      lastWasGlue = false;
-      i++; // the "["
-      continue;
-    }
-    if (!protectedAt[i] && text[i] === "\\" && isEscapable(text[i + 1])) {
-      emit(text[i + 1]);
-      i += 2;
-      continue;
-    }
-    const m = protectedAt[i] ? null : markerAt(text, i);
-    if (m) {
-      const [str, flag] = m;
-      if (active & flag) {
-        // Closer: only if preceded by a non-space (else keep literal).
-        if (!isSpace(text[i - 1])) {
-          active &= ~flag;
-          tokens?.push({ pos: i, len: str.length, flag, open: false });
-          i += str.length;
-          continue;
-        }
-      } else if (
-        !closeOnlyAt[i] &&
-        !isSpace(text[i + str.length]) &&
-        hasCloser(flag, i + str.length)
-      ) {
-        active |= flag;
-        used |= flag;
-        tokens?.push({ pos: i, len: str.length, flag, open: true });
-        i += str.length;
-        continue;
+    this.tokens?.push({ pos, len, flag, open });
+  }
+
+  startLink() {
+    this.inLabel = true;
+    this.labelStart = this.plain.length;
+    this.lastWasGlue = false;
+  }
+
+  endLink(href: string) {
+    this.links.push({ start: this.labelStart, end: this.plain.length, href });
+    this.inLabel = false;
+  }
+
+  result(): ParsedRichText {
+    const out: ParsedRichText = {
+      plain: this.plain,
+      flags: Uint8Array.from(this.flags),
+      used: this.used,
+      links: this.links
+    };
+    const { rawToPlain, tokens, rawLength } = this;
+    if (rawToPlain && tokens) {
+      rawToPlain[rawLength] = this.plain.length;
+      // Raw indices consumed without emitting (markers, escapes, link
+      // syntax) sit at the plain position where they were consumed.
+      for (let k = 1; k <= rawLength; k++) {
+        if (rawToPlain[k] === -1) rawToPlain[k] = rawToPlain[k - 1];
       }
-      // Literal marker characters.
-      for (let k = 0; k < str.length; k++) emit(str[k]);
-      i += str.length;
-      continue;
+      out.tokens = tokens;
+      out.rawToPlain = rawToPlain;
     }
-    emit(text[i]);
-    i++;
+    return out;
   }
-  if (pending) {
-    links.push({ start: pendingStart, end: plain.length, href: pending.href });
-  }
-  const out: ParsedRichText = {
-    plain,
-    flags: Uint8Array.from(flags),
-    used,
-    links
-  };
-  if (rawToPlain && tokens) {
-    rawToPlain[text.length] = plain.length;
-    // Raw indices consumed without emitting (markers, escapes, link syntax)
-    // sit at the plain position where they were consumed.
-    for (let k = 1; k <= text.length; k++) {
-      if (rawToPlain[k] === -1) rawToPlain[k] = rawToPlain[k - 1];
-    }
-    out.tokens = tokens;
-    out.rawToPlain = rawToPlain;
-  }
-  return out;
 }
 
 /** Splits `plain[start, end)` into runs of identical formatting. */
