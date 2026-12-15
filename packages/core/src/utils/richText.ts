@@ -350,9 +350,10 @@ interface Edit {
  * off. Existing markers of that format are merged or split as needed
  * (`**hello world**` + bold on `world` -> `**hello** world`;
  * `*a*b` + italic on `b` -> `*ab*`). Spaces/tabs at the edges of the
- * selection stay outside the markers. With an empty selection it inserts
- * an empty marker pair (or removes one the caret sits in). If the edit
- * can't be done safely the text is returned unchanged.
+ * selection stay outside the markers. With an empty selection inside a
+ * run of that format, the format is removed from the whole run; otherwise
+ * it inserts an empty marker pair (or removes one the caret sits in). If
+ * the edit can't be done safely the text is returned unchanged.
  */
 export function toggleFormat(
   text: string,
@@ -374,13 +375,30 @@ export function toggleFormat(
         end: end - len
       };
     }
+    const base = parseRichText(text, true);
+    // Caret inside a run of this format (`*hel|lo*`): remove the format
+    // from that whole run by dropping its opener and closer.
+    const formatTokens = base.tokens!.filter((t) => t.flag === format);
+    for (let k = 0; k + 1 < formatTokens.length; k++) {
+      const open = formatTokens[k];
+      const close = formatTokens[k + 1];
+      if (!open.open || close.open) continue;
+      if (open.pos + open.len > start || close.pos < start) continue;
+      const unwrapped =
+        text.slice(0, open.pos) +
+        text.slice(open.pos + open.len, close.pos) +
+        text.slice(close.pos + close.len);
+      // Only if nothing else re-pairs and changes the visible text.
+      if (parseRichText(unwrapped).plain !== base.plain) break;
+      const caret = start - open.len;
+      return { text: unwrapped, start: caret, end: caret };
+    }
     // Insert an empty pair - unless it would fuse with neighbouring marker
     // characters (`*hello*` + italic gives `*hello**`, read as bold). Check
     // by typing a character into the pair and re-parsing.
     const pair = text.slice(0, start) + marker + marker + text.slice(end);
     const probe =
       text.slice(0, start) + marker + "x" + marker + text.slice(end);
-    const base = parseRichText(text, true);
     const typed = parseRichText(probe);
     const at = base.rawToPlain![start];
     const ok =

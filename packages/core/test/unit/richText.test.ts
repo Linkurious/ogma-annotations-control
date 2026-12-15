@@ -186,3 +186,32 @@ describe("third review fixes", () => {
     expect(toggleFormat("a b", 2, 2, FORMAT_ITALIC).text).toBe("a **b");
   });
 });
+
+describe("caret inside a formatted run", () => {
+  it("removes the format from the whole run", () => {
+    const r = toggleFormat("say *hello* now", 7, 7, FORMAT_ITALIC);
+    expect(r.text).toBe("say hello now");
+    expect([r.start, r.end]).toEqual([6, 6]);
+  });
+
+  it("works at the edges of the run and for two-character markers", () => {
+    expect(toggleFormat("*hello*", 1, 1, FORMAT_ITALIC).text).toBe("hello");
+    expect(toggleFormat("*hello*", 6, 6, FORMAT_ITALIC).text).toBe("hello");
+    expect(toggleFormat("a **bold** b", 6, 6, FORMAT_BOLD).text).toBe(
+      "a bold b"
+    );
+  });
+
+  it("only removes the format that was toggled", () => {
+    const r = toggleFormat("***hello***", 5, 5, FORMAT_ITALIC);
+    expect(r.text).toBe("**hello**");
+    const p = parseRichText(r.text);
+    expect(p.used).toBe(FORMAT_BOLD);
+  });
+
+  it("does not treat a caret after the run as inside it", () => {
+    expect(toggleFormat("*hello* x", 7, 7, FORMAT_ITALIC).text).toBe(
+      "*hello* x"
+    );
+  });
+});
