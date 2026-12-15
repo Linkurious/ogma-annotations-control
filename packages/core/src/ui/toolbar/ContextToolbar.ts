@@ -1,7 +1,7 @@
 import type { Ogma, Overlay } from "@linkurious/ogma";
 import type { Control } from "../../Control";
 import { LAYERS } from "../../constants";
-import { isText, type Annotation, type Id } from "../../types";
+import { isPolygon, isText, type Annotation, type Id } from "../../types";
 import { getBoxCenter, getBoxSize } from "../../utils/utils";
 import { ButtonItemCell } from "./cells/buttonItem";
 import { DropdownItemCell } from "./cells/dropdownItem";
@@ -36,7 +36,10 @@ const ANCHOR_GAP = 12;
 
 type PillSide = "top" | "bottom";
 
-type AnchorBox = { center: { x: number; y: number }; halfHeight: number };
+export type AnchorBox = {
+  center: { x: number; y: number };
+  halfHeight: number;
+};
 
 /** Options shared by every context toolbar (Text, Sticky note, Box, Arrow). */
 export interface ContextToolbarOptions<
@@ -193,17 +196,22 @@ export abstract class ContextToolbar<
   }
 
   /** Point the pill is centered on (graph space) and the half-extent of the
-   * annotation around it. Default: the box center and half its height.
-   * `fixedSize` only applies to Text (its height is screen-constant). */
+   * annotation around it, measured along the screen's vertical axis.
+   * Text is drawn screen-aligned, so that is the box center and half its
+   * height (`fixedSize` heights are screen-constant). Boxes and polygons
+   * turn with the graph, so on a rotated view their on-screen bounding box
+   * is used instead. */
   protected getAnchorBox(annotation: A): AnchorBox {
     const zoom = this.control.getZoom();
-    const isFixedSize =
-      isText(annotation) && annotation.properties.style?.fixedSize === true;
-
-    let { height } = getBoxSize(annotation);
-    if (isFixedSize) height /= zoom;
-
-    return { center: getBoxCenter(annotation), halfHeight: height / 2 };
+    if (isText(annotation)) {
+      let { height } = getBoxSize(annotation);
+      if (annotation.properties.style?.fixedSize === true) height /= zoom;
+      return { center: getBoxCenter(annotation), halfHeight: height / 2 };
+    }
+    return getScreenAlignedExtent(
+      getOutline(annotation),
+      this.control.getRotation()
+    );
   }
 
   private isShownFor(annotation: Annotation): annotation is A {
@@ -335,7 +343,12 @@ class ToolbarPill<A extends ToolbarAnnotation> {
     );
     this.placePill(annotation);
 
-    this.ogma.events.on("viewChanged", this.onViewChanged);
+    // `rotate` too: the anchor point and the pill's counter-rotation both
+    // depend on the view angle, and `viewChanged` only fires once a
+    // rotation animation has ended.
+    this.ogma.events
+      .on("viewChanged", this.onViewChanged)
+      .on("rotate", this.onViewChanged);
     document.addEventListener("click", this.documentClickHandler);
   }
 
@@ -460,6 +473,12 @@ class ToolbarPill<A extends ToolbarAnnotation> {
   ) {
     this.root.classList.toggle("is-below", side === "bottom");
     this.root.style.marginLeft = `${shift}px`;
+    // Ogma turns the anchor with the graph; undo it so the pill stays
+    // upright (see `--oa-toolbar-rotation` in styles.css).
+    this.root.style.setProperty(
+      "--oa-toolbar-rotation",
+      `${this.control.getRotation()}rad`
+    );
     this.overlay.setPosition(position);
   }
 
@@ -477,4 +496,54 @@ class ToolbarPill<A extends ToolbarAnnotation> {
     this.cells.forEach((cell) => cell.destroy());
     this.overlay.destroy();
   }
+}
+
+/** Graph-space points outlining `annotation`: a box's corners, a polygon's
+ * vertices, or (for anything else) its bounding-box corners. */
+function getOutline(annotation: Annotation): [number, number][] {
+  if (isPolygon(annotation)) {
+    return annotation.geometry.coordinates.flat() as [number, number][];
+  }
+  const { x, y } = getBoxCenter(annotation);
+  const { width, height } = getBoxSize(annotation);
+  const hw = width / 2;
+  const hh = height / 2;
+  return [
+    [x - hw, y - hh],
+    [x + hw, y - hh],
+    [x + hw, y + hh],
+    [x - hw, y + hh]
+  ];
+}
+
+/**
+ * Center (graph space) and half-height of the screen-aligned bounding box of
+ * `points` on a view rotated by `rotation`. Points are turned into the
+ * screen's orientation (zoom does not matter here), measured there, and the
+ * center is turned back into graph space.
+ */
+export function getScreenAlignedExtent(
+  points: [number, number][],
+  rotation: number
+): AnchorBox {
+  const sin = Math.sin(rotation);
+  const cos = Math.cos(rotation);
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [x, y] of points) {
+    const sx = x * cos + y * sin;
+    const sy = -x * sin + y * cos;
+    minX = Math.min(minX, sx);
+    maxX = Math.max(maxX, sx);
+    minY = Math.min(minY, sy);
+    maxY = Math.max(maxY, sy);
+  }
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  return {
+    center: { x: cx * cos - cy * sin, y: cx * sin + cy * cos },
+    halfHeight: (maxY - minY) / 2
+  };
 }
