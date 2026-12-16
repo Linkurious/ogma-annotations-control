@@ -401,6 +401,15 @@ export class Shapes extends Renderer<SVGLayer> {
     hoveredFeature: string | number | null,
     selectedFeatures: Set<string | number>
   ) {
+    // Drop the classes from the last render first: the elements are reused
+    // across renders, so they would otherwise stay on every annotation that
+    // was ever hovered or selected.
+    root
+      .querySelectorAll(".annotation-hovered, .annotation-selected")
+      .forEach((el) =>
+        el.classList.remove("annotation-hovered", "annotation-selected")
+      );
+
     // Apply hover state
     if (hoveredFeature !== null) {
       const hoveredElement = root.querySelector(

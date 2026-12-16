@@ -94,7 +94,11 @@ export class ArrowHandler extends Handler<Arrow, Handle> {
           hoveredFeature: this.annotation
         });
       } else {
-        this.store.setState({ hoveredHandle: -1, hoveredFeature: null });
+        // Not over this annotation: only drop its own handle hover. The
+        // hovered annotation and the cursor are InteractionController's (it
+        // runs first on every mousemove) - resetting them here would wipe out
+        // the hover of whatever other annotation is under the pointer.
+        this.store.setState({ hoveredHandle: -1 });
         this.hoveredHandle = undefined;
       }
     }
