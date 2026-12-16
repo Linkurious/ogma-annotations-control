@@ -116,7 +116,6 @@ const DEFAULT_EMPTY_CLICK_HEIGHT = 50;
 export class TextHandler extends Handler<Text | Comment, Handle> {
   private links: Links;
   private textEditor: TextArea | null = null;
-  private justActivated: boolean = false;
   // Set by startDrawing() when the caller wants a size other than the
   // built-in DEFAULT_EMPTY_CLICK_WIDTH/HEIGHT applied on a no-drag click -
   // see applyDefaultSizeIfEmpty().
@@ -589,17 +588,16 @@ export class TextHandler extends Handler<Text | Comment, Handle> {
         }
       });
       this.ogma.view.afterNextFrame();
-      this.justActivated = false;
       return;
     }
     if (!this.store.getState().selectedFeatures.has(annotation.id)) {
       return;
     }
-    // For comments: first click selects, second click enters edit mode
-    if (isComment(annotation) && this.justActivated) {
-      this.justActivated = false;
-      return;
-    }
+    // The press that selected this annotation only selects it - reached
+    // either from onDragEnd (a sub-unit "drag" from pointer jitter) or from
+    // onClick (the same gesture's click, once the handler is attached).
+    // Editing needs a further click on the selected annotation.
+    if (this.interaction.isSelectedByPress(annotation.id)) return;
     if (isText(annotation) || isComment(annotation)) {
       this.startEditingText();
     }
@@ -743,9 +741,6 @@ export class TextHandler extends Handler<Text | Comment, Handle> {
   }
 
   public setAnnotation(annotation: Text | Comment | null): void {
-    if (annotation && isComment(annotation)) {
-      this.justActivated = true;
-    }
     super.setAnnotation(annotation);
     // if it's a collapsed comment, expand it
     if (

@@ -9,6 +9,7 @@ import {
   detectComment,
   detectText,
   Cursor,
+  Id,
   isArrow,
   isBox,
   isComment,
@@ -48,6 +49,13 @@ export class InteractionController extends EventTarget {
   } | null = null;
 
   private readonly DRAG_THRESHOLD = 3; // pixels
+
+  // The annotation the current (or last) press selected, if it wasn't
+  // selected before it. Kept past mouseup - unlike mouseDownState - because
+  // the handlers still react to that same gesture afterwards (drag end,
+  // click), and the press that selects an annotation must not also start
+  // editing it. Reset at the start of every press.
+  private selectedByPress: Id | null = null;
 
   // A locked annotation never attaches a Handler, so Handler.disablePanning() never runs either - handled here instead.
   private savedPan?: boolean;
@@ -269,6 +277,7 @@ export class InteractionController extends EventTarget {
   // Handler.handleMouseMove (base.ts) needs to recognize a drag starting on
   // its own handle, even when that handle sits exactly on a node/edge.
   private onMouseDownArm = (evt: MouseEvent) => {
+    this.selectedByPress = null;
     if (Date.now() < this.suppressClickUntil) return;
     if (isAnnotationLinkTarget(evt.target)) return;
 
@@ -328,6 +337,7 @@ export class InteractionController extends EventTarget {
     // releasing (see wasSelected above for why onMouseUp doesn't also
     // toggle it on a ctrl/meta click).
     if (annotation && !wasSelected) {
+      this.selectedByPress = annotation.id;
       if (evt.ctrlKey || evt.metaKey) {
         state.toggleSelection(annotation.id);
       } else {
@@ -473,6 +483,16 @@ export class InteractionController extends EventTarget {
     } else if (mode === "rotate") {
       this.setCursor(cursors.alias);
     }
+  }
+
+  /**
+   * Whether the current (or last) press is the one that selected `id`:
+   * the annotation wasn't selected before it. A gesture that selects an
+   * annotation must not also act on it as an already-selected one (e.g.
+   * enter text editing).
+   */
+  public isSelectedByPress(id: Id): boolean {
+    return this.selectedByPress === id;
   }
 
   /**

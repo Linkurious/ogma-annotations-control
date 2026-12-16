@@ -91,6 +91,14 @@ describe("Annotation creation", () => {
       expect(await session.page.locator("textarea").count()).toBe(0);
     }
 
+    // Those clicks deselected it; a click only edits an already-selected
+    // text (the click that selects it doesn't), so select it again first.
+    await session.page.evaluate(() => {
+      const text = editor
+        .getAnnotations()
+        .features.find((f) => f.properties.type === "text")!;
+      editor.select(text.id);
+    });
     await session.page.mouse.click(points.text.x, points.text.y);
     expect(await session.page.locator("textarea").inputValue()).toBe(
       "selected text"
