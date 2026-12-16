@@ -67,11 +67,19 @@ describe("Hovering while an annotation is selected", () => {
 
   const hoverState = () =>
     session.page.evaluate(() => ({
-      hovered: (
-        editor as unknown as {
-          store: { getState: () => { hoveredFeature: unknown } };
-        }
-      ).store.getState().hoveredFeature,
+      ...(() => {
+        const state = (
+          editor as unknown as {
+            store: {
+              getState: () => {
+                hoveredFeature: unknown;
+                hoveredHandle: number;
+              };
+            };
+          }
+        ).store.getState();
+        return { hovered: state.hoveredFeature, handle: state.hoveredHandle };
+      })(),
       cursor: (ogma.getContainer()!.firstChild as HTMLElement).style.cursor,
       withHoverClass: Array.from(
         document.querySelectorAll(".annotation-hovered"),
@@ -138,20 +146,112 @@ describe("Hovering while an annotation is selected", () => {
       return { x: rect.left + rect.width / 2, y: rect.bottom + 20 };
     });
 
-  it("clears the hover when a drag ends outside the graph", async () => {
-    const point = await addScene("box");
+  for (const type of TYPES) {
+    it(`clears the hover when a ${type} drag ends outside the graph`, async () => {
+      const point = await addScene(type);
+      const below = await belowGraph();
+
+      // Grab the selected annotation's body and drag it out below the graph.
+      await session.page.mouse.move(point.selected.x, point.selected.y);
+      await session.page.mouse.down();
+      await session.page.mouse.move(point.selected.x, below.y, { steps: 10 });
+      await session.page.mouse.up();
+      await nextFrame();
+
+      const hover = await hoverState();
+      expect(hover.hovered).toBeNull();
+      expect(hover.handle).toBe(-1);
+      expect(hover.cursor).toBe("default");
+    }, 10000);
+  }
+
+  it("clears the hovered handle when a resize ends outside the graph", async () => {
+    const corner = await session.page.evaluate(() => {
+      const text = createText(-60, -40, 120, 80, "resize");
+      editor.add(text);
+      editor.select(text.id);
+      return screenToPage({ x: 60, y: 40 });
+    });
     const below = await belowGraph();
 
-    // Grab the selected box's body and drag it out below the graph.
-    await session.page.mouse.move(point.selected.x, point.selected.y);
+    await session.page.mouse.move(corner.x, corner.y);
     await session.page.mouse.down();
-    await session.page.mouse.move(point.selected.x, below.y, { steps: 10 });
+    await session.page.mouse.move(corner.x, below.y, { steps: 10 });
     await session.page.mouse.up();
     await nextFrame();
 
     const hover = await hoverState();
-    expect(hover.hovered).toBeNull();
+    expect(hover.handle).toBe(-1);
     expect(hover.cursor).toBe("default");
+  }, 10000);
+
+  it("starts a drag whose first move already leaves the graph", async () => {
+    // A selected text running past the graph's bottom edge, grabbed just
+    // inside the edge and moved straight out: the first move (outside)
+    // starts the drag, the next one moves the text.
+    const { press, release, id, before } = await session.page.evaluate(() => {
+      const rect = ogma.getContainer()!.getBoundingClientRect();
+      const bottom = ogma.view.screenToGraphCoordinates({
+        x: rect.width / 2,
+        y: rect.height
+      });
+      const text = createText(bottom.x - 60, bottom.y - 40, 120, 80, "edge");
+      editor.add(text);
+      editor.select(text.id);
+      return {
+        press: { x: rect.left + rect.width / 2, y: rect.bottom - 10 },
+        release: { x: rect.left + rect.width / 2, y: rect.bottom + 20 },
+        id: text.id,
+        before: (text.geometry as { coordinates: number[] }).coordinates[1]
+      };
+    });
+
+    await session.page.mouse.move(press.x, press.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(release.x, release.y - 10);
+    await session.page.mouse.move(release.x, release.y);
+    await session.page.mouse.up();
+
+    const after = await session.page.evaluate(
+      (id) =>
+        (editor.getAnnotation(id)!.geometry as { coordinates: number[] })
+          .coordinates[1],
+      id
+    );
+    // (The drag starts on the first move, so it follows from there.)
+    expect(after).toBeGreaterThan(before);
+  }, 10000);
+
+  it("detects handles when the graph is inside a shadow root", async () => {
+    const corner = await session.page.evaluate(async () => {
+      // Move the graph's container into a shadow root, where window
+      // listeners only see the shadow host as the event target.
+      const container = ogma.getContainer()!;
+      // The page's stylesheet doesn't reach into the shadow root: keep the
+      // container's size and position inline.
+      const style = getComputedStyle(container);
+      for (const prop of ["position", "left", "top", "width", "height"]) {
+        container.style.setProperty(prop, style.getPropertyValue(prop));
+      }
+      const host = document.createElement("div");
+      container.parentElement!.insertBefore(host, container);
+      host.attachShadow({ mode: "open" }).appendChild(container);
+      await ogma.view.setCenter({ x: 0, y: 0 });
+
+      const text = createText(-60, -40, 120, 80, "shadow");
+      editor.add(text);
+      editor.select(text.id);
+      // screenToPage looks the container up by id, which a shadow root hides.
+      const rect = container.getBoundingClientRect();
+      const screen = ogma.view.graphToScreenCoordinates({ x: 60, y: 40 });
+      return { x: rect.left + screen.x, y: rect.top + screen.y };
+    });
+
+    await session.page.mouse.move(corner.x - 40, corner.y - 40);
+    await session.page.mouse.move(corner.x, corner.y, { steps: 5 });
+
+    // 2 = the bottom-right corner handle.
+    expect((await hoverState()).handle).toBe(2);
   }, 10000);
 
   it("doesn't hover the selected annotation from outside the graph", async () => {

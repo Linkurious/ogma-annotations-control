@@ -1,6 +1,6 @@
 import { Ogma } from "@linkurious/ogma";
 import { Index } from "./spatialIndex";
-import { cursors, EVT_CLICK } from "../constants";
+import { cursors, EVT_CLICK, NONE } from "../constants";
 import { Store } from "../store";
 import {
   Annotation,
@@ -128,11 +128,14 @@ export class InteractionController extends EventTarget {
     this.ogma.events.on("nodesDragEnd", this.onNativeDragEnd);
 
     // A drag that ends outside the graph left it during the drag, when
-    // onMouseLeave kept the hover - clear it now.
+    // onMouseLeave kept the hover - clear it once the drag has ended. In a
+    // microtask: isDragging goes false in the middle of the handler's own
+    // drag-end code (its commit), which may still set a cursor afterwards.
     this.unsubscribeDragging = this.store.subscribe(
       (state) => state.isDragging,
       (isDragging) => {
-        if (!isDragging && !this.pointerInside) this.clearHover();
+        if (isDragging) return;
+        queueMicrotask(this.clearHoverIfOutside);
       }
     );
   }
@@ -283,9 +286,18 @@ export class InteractionController extends EventTarget {
     if (!this.store.getState().isDragging) this.clearHover();
   };
 
+  private clearHoverIfOutside = () => {
+    if (!this.pointerInside && !this.store.getState().isDragging) {
+      this.clearHover();
+    }
+  };
+
+  /** Clears the hovered annotation and handle, and resets the cursor. */
   private clearHover() {
     const state = this.store.getState();
     if (state.hoveredFeature !== null) state.setHoveredFeature(null);
+    if (state.hoveredHandle !== NONE)
+      this.store.setState({ hoveredHandle: NONE });
     this.setCursor(cursors.default);
   }
 

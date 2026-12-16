@@ -44,15 +44,16 @@ export abstract class Handler<
     // compute the distance between the mouse and the edges of te box
     if (!this.isActive()) return;
 
+    const state = this.store.getState();
+
     // This listens on the window, so it also sees moves outside the graph.
     // There the annotation can't be hovered (InteractionController clears
-    // the hover on mouseleave); only a drag in progress keeps following.
-    if (!this.dragging && this.isOutsideContainer(evt)) {
+    // the hover on mouseleave); only a drag in progress, or a press that
+    // may still start one below, keeps following.
+    if (!this.dragging && !state.mousePressed && this.isOutsideContainer(evt)) {
       this.clearHandleHover();
       return;
     }
-
-    const state = this.store.getState();
 
     // Check if mouse was pressed before handler became active
     if (!this.dragging && state.mousePressed && state.mousePressPoint) {
@@ -96,14 +97,20 @@ export abstract class Handler<
     }
   };
 
+  // The last mousemove that went through the container (capture phase, so
+  // before this handler's window listener sees the same event). Comparing
+  // events rather than checking `container.contains(evt.target)` also works
+  // when the graph is inside a shadow root, where a window listener only
+  // sees the shadow host as the target.
+  private lastMoveInside: Event | null = null;
+  private markMoveInside = (evt: Event) => {
+    this.lastMoveInside = evt;
+  };
+
   private isOutsideContainer(evt: ClientMouseEvent): boolean {
-    const container = this.ogma.getContainer();
-    const target = (evt as MouseEvent).target;
-    return (
-      container !== null &&
-      target instanceof Node &&
-      !container.contains(target)
-    );
+    // Plain objects (synthetic calls) aren't real moves outside anything.
+    if (!(evt instanceof Event) || !this.ogma.getContainer()) return false;
+    return evt !== this.lastMoveInside;
   }
 
   private clearHandleHover() {
@@ -246,6 +253,7 @@ export abstract class Handler<
     // this each call would pile on another copy of these listeners.
     if (container && win) {
       win.removeEventListener("mousemove", this.handleMouseMove);
+      container.removeEventListener("mousemove", this.markMoveInside, true);
       win.removeEventListener("mouseup", this.handleMouseUp);
       container.removeEventListener("mousedown", this.handleMouseDown, true);
       win.removeEventListener("click", this.onClick as EventListener);
@@ -255,6 +263,7 @@ export abstract class Handler<
     if (this.annotation !== null) {
       if (container && win) {
         win.addEventListener("mousemove", this.handleMouseMove);
+        container.addEventListener("mousemove", this.markMoveInside, true);
         win.addEventListener("mouseup", this.handleMouseUp, false);
         container.addEventListener("mousedown", this.handleMouseDown, true);
         // Let annotation UI stop propagation before outside-click handling.
