@@ -514,9 +514,12 @@ function toggleAtCaret(
   const len = marker.length;
 
   // Caret between an empty pair (`*|*`): remove the pair.
+  // (not when those characters are half of a longer marker: `**|**`).
   if (
     text.slice(start - len, start) === marker &&
-    text.slice(end, end + len) === marker
+    text.slice(end, end + len) === marker &&
+    text[start - len - 1] !== marker[0] &&
+    text[end + len] !== marker[0]
   ) {
     return {
       text: text.slice(0, start - len) + text.slice(end + len),

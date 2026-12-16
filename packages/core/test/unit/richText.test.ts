@@ -294,3 +294,14 @@ describe("underscores inside words", () => {
     expect(parseRichText("a*b*c").plain).toBe("abc");
   });
 });
+
+describe("toggleFormat at an empty marker pair", () => {
+  it("does not break an empty bold pair when toggling italic inside it", () => {
+    const result = toggleFormat("****", 2, 2, FORMAT_ITALIC);
+    expect(result.text).not.toBe("**");
+  });
+
+  it("still removes a lone empty italic pair", () => {
+    expect(toggleFormat("a**b", 2, 2, FORMAT_ITALIC).text).toBe("ab");
+  });
+});
