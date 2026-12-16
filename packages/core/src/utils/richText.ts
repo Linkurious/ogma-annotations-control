@@ -86,7 +86,7 @@ export interface RichLink {
   href: string;
 }
 
-const NBSP = " ";
+const NBSP = "\u00a0";
 /** Trailing run of a bare URL match that may hold the closing marker of an
  * enclosing format (`**see https://x.com**.`): marker characters plus the
  * punctuation that commonly follows a URL. */
