@@ -419,6 +419,43 @@ function layoutRichContent(
   return { rich, prepared, lines };
 }
 
+/** Each wrapped line's `[start, end)` offset in `plain`. The line's start
+ * cursor locates it through the segment offsets; when that doesn't land on
+ * the line's text (mid-segment breaks, collapsed whitespace) it falls back to
+ * searching forward from the previous line's end. */
+function getLineRanges(
+  plain: string,
+  segments: string[],
+  lines: Array<{
+    text: string;
+    start: { segmentIndex: number; graphemeIndex: number };
+  }>
+): Array<[number, number]> {
+  const segmentStart: number[] = [];
+  let offset = 0;
+  for (const segment of segments) {
+    segmentStart.push(offset);
+    offset += segment.length;
+  }
+  const ranges: Array<[number, number]> = [];
+  let searchFrom = 0;
+  for (const line of lines) {
+    const { segmentIndex, graphemeIndex } = line.start;
+    let start = segmentStart[segmentIndex] ?? -1;
+    if (
+      graphemeIndex !== 0 ||
+      start < searchFrom ||
+      !plain.startsWith(line.text, start)
+    ) {
+      start = plain.indexOf(line.text, searchFrom);
+    }
+    if (start === -1) start = searchFrom;
+    ranges.push([start, start + line.text.length]);
+    searchFrom = start + line.text.length;
+  }
+  return ranges;
+}
+
 /** Applies a run's formatting to the (nested) tspan that renders it. */
 function styleRunTspan(tspan: SVGTSpanElement, flags: number): void {
   if (flags & FORMAT_BOLD) tspan.setAttribute("font-weight", "bold");
@@ -670,7 +707,7 @@ function drawContent(
     // label stays in `plain`, with its spaces glued (non-breaking) so
     // word-wrap can't split a multi-word label across two lines, and the
     // link comes back as a range of `plain`.
-    const { rich, lines } = layoutRichContent(
+    const { rich, prepared, lines } = layoutRichContent(
       content,
       fontString,
       maxWidth,
@@ -680,16 +717,11 @@ function drawContent(
     const maxLineCount = Math.max(1, Math.floor(maxHeight / lineHeight));
     const visibleLines = lines.slice(0, maxLineCount);
 
-    // Each line's [start, end) offset in rich.plain (lines are consecutive
-    // substrings; whitespace/newlines at wrap points are skipped over).
-    const lineRanges: Array<[number, number]> = [];
-    let searchFrom = 0;
-    for (const line of visibleLines) {
-      const at = rich.plain.indexOf(line.text, searchFrom);
-      const start = at === -1 ? searchFrom : at;
-      lineRanges.push([start, start + line.text.length]);
-      searchFrom = start + line.text.length;
-    }
+    const lineRanges = getLineRanges(
+      rich.plain,
+      prepared.segments,
+      visibleLines
+    );
 
     const truncated = lines.length > maxLineCount && visibleLines.length > 0;
 
