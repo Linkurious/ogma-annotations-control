@@ -368,18 +368,34 @@ export class TextArea {
       ta.selectionEnd,
       format
     );
-    // Prefer execCommand so the edit lands on the native undo stack;
-    // fall back to a direct value write where it's unavailable.
-    ta.select();
-    let done = false;
-    try {
-      done = document.execCommand("insertText", false, result.text);
-    } catch {
-      done = false;
-    }
-    if (!done || ta.value !== result.text) {
-      ta.value = result.text;
-      this.onInput();
+    const old = ta.value;
+    if (result.text !== old) {
+      // Replace only the span that changed, so the browser keeps the scroll
+      // position and records a small undo step.
+      let from = 0;
+      while (from < old.length && old[from] === result.text[from]) from++;
+      let tail = 0;
+      while (
+        tail < old.length - from &&
+        tail < result.text.length - from &&
+        old[old.length - 1 - tail] ===
+          result.text[result.text.length - 1 - tail]
+      )
+        tail++;
+      const insert = result.text.slice(from, result.text.length - tail);
+      // Prefer execCommand so the edit lands on the native undo stack;
+      // fall back to a direct value write where it's unavailable.
+      ta.setSelectionRange(from, old.length - tail);
+      let done = false;
+      try {
+        done = document.execCommand("insertText", false, insert);
+      } catch {
+        done = false;
+      }
+      if (!done || ta.value !== result.text) {
+        ta.value = result.text;
+        this.onInput();
+      }
     }
     ta.setSelectionRange(result.start, result.end);
   }
