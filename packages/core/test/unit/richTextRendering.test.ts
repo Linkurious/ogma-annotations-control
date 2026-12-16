@@ -37,6 +37,19 @@ describe("rich text rendering (renderText)", () => {
     expect(strike.getAttribute("text-decoration")).toBe("line-through");
   });
 
+  it("keeps formatting on the right line across line breaks", () => {
+    const root = render("first line\n**second**\nthird *line*");
+    const lines = Array.from(root.querySelectorAll("text > tspan"));
+    expect(lines.map((l) => l.textContent)).toEqual([
+      "first line",
+      "second",
+      "third line"
+    ]);
+    expect(lines[0].querySelector("tspan")).toBeNull();
+    expect(lines[1].querySelector("tspan")!.textContent).toBe("second");
+    expect(lines[2].querySelector("tspan")!.textContent).toBe("line");
+  });
+
   it("leaves unformatted text untouched", () => {
     const root = render("just 2 * 3 text");
     const line = root.querySelector("text tspan")!;
