@@ -390,6 +390,35 @@ function richFontString(fontString: string, used: number): string {
     : fontString;
 }
 
+/** CSS font shorthand for pretext / metrics, with the "bold " prefix folded
+ * in (a plain `font-weight` attribute would not reach pretext). */
+function buildFontString(
+  bold: boolean,
+  size: number,
+  font: string | undefined
+): string {
+  return `${bold ? "bold " : ""}${size}px ${font}`.replace(/(px)+/g, "px");
+}
+
+/** Parses `content`'s inline formatting and wraps the resulting plain text
+ * to `maxWidth`. Shared by drawContent and isTextTruncated so the auto-fit
+ * measurement can't drift from what is drawn. */
+function layoutRichContent(
+  content: string,
+  fontString: string,
+  maxWidth: number,
+  lineHeight: number
+) {
+  const rich = parseRichText(content);
+  const prepared = prepareWithSegments(
+    rich.plain,
+    richFontString(fontString, rich.used),
+    { whiteSpace: "pre-wrap", wordBreak: "normal" }
+  );
+  const { lines } = layoutWithLines(prepared, maxWidth, lineHeight);
+  return { rich, prepared, lines };
+}
+
 /** Applies a run's formatting to the (nested) tspan that renders it. */
 function styleRunTspan(tspan: SVGTSpanElement, flags: number): void {
   if (flags & FORMAT_BOLD) tspan.setAttribute("font-weight", "bold");
@@ -524,21 +553,13 @@ export function isTextTruncated(
   } = annotation.properties.style || {};
   const size = getEffectiveFontSize(fontSize, fontScale);
   const lineHeight = size * TEXT_LINE_HEIGHT;
-  const fontString =
-    `${fontWeight === "bold" ? "bold " : ""}${size}px ${font}`.replace(
-      /(px)+/g,
-      "px"
-    );
-  const rich = parseRichText(content);
-  const prepared = prepareWithSegments(
-    rich.plain,
-    richFontString(fontString, rich.used),
-    {
-      whiteSpace: "pre-wrap",
-      wordBreak: "normal"
-    }
+  const fontString = buildFontString(fontWeight === "bold", size, font);
+  const { lines } = layoutRichContent(
+    content,
+    fontString,
+    width - padding * 2,
+    lineHeight
   );
-  const { lines } = layoutWithLines(prepared, width - padding * 2, lineHeight);
   const authorSpan = getAuthorReservedHeight(annotation, state);
   const maxHeight =
     height - padding - contentBottomReserve(padding, authorSpan);
@@ -580,11 +601,11 @@ function drawContent(
   // measurement/wrap (which reads this exact string) and firstLineDy()'s
   // metrics cache (keyed on it below) account for bold's wider glyphs -
   // a plain `font-weight` SVG attribute wouldn't reach either of those.
-  const fontString =
-    `${fontWeight === "bold" ? "bold " : ""}${effectiveFontSize}px ${font}`.replace(
-      /(px)+/g,
-      "px"
-    );
+  const fontString = buildFontString(
+    fontWeight === "bold",
+    effectiveFontSize,
+    font
+  );
   const maxWidth = width - padding * 2;
 
   // Scalable (non-fixedSize) text's on-screen size is effectiveFontSize *
@@ -649,16 +670,12 @@ function drawContent(
     // label stays in `plain`, with its spaces glued (non-breaking) so
     // word-wrap can't split a multi-word label across two lines, and the
     // link comes back as a range of `plain`.
-    const rich = parseRichText(content);
-    const prepared = prepareWithSegments(
-      rich.plain,
-      richFontString(fontString, rich.used),
-      {
-        whiteSpace: "pre-wrap",
-        wordBreak: "normal"
-      }
+    const { rich, lines } = layoutRichContent(
+      content,
+      fontString,
+      maxWidth,
+      lineHeight
     );
-    const { lines } = layoutWithLines(prepared, maxWidth, lineHeight);
 
     const maxLineCount = Math.max(1, Math.floor(maxHeight / lineHeight));
     const visibleLines = lines.slice(0, maxLineCount);
@@ -721,11 +738,11 @@ function drawContent(
   }
 
   if (renderAuthorLine && resolvedAuthorStyle) {
-    const authorFontString =
-      `${resolvedAuthorStyle.fontWeight === "bold" ? "bold " : ""}${authorFontSize}px ${resolvedAuthorStyle.font}`.replace(
-        /(px)+/g,
-        "px"
-      );
+    const authorFontString = buildFontString(
+      resolvedAuthorStyle.fontWeight === "bold",
+      authorFontSize,
+      resolvedAuthorStyle.font
+    );
     const maxAuthorWidth = width - padding * 2;
     const { measureText: authorMeasureText, links: authorLinks } =
       extractMarkdownLinks(authorText!);
