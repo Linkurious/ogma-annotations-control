@@ -19,6 +19,9 @@ import {
 import { createSVGElement, throttle } from "../../utils/utils";
 import { Renderer } from "../base";
 
+const HOVERED_CLASS = "annotation-hovered";
+const SELECTED_CLASS = "annotation-selected";
+
 export class Shapes extends Renderer<SVGLayer> {
   private features = new Map<Id, SVGGElement>();
   private arrowsRoot: SVGGElement | null = null;
@@ -29,6 +32,12 @@ export class Shapes extends Renderer<SVGLayer> {
   // polygons render into instead of `shapesRoot` - see `renderUnderGraph`.
   private underLayer!: SVGLayer;
   private underGraphRoot: SVGGElement | null = null;
+  // Elements given the hover/selected classes in the last render, per root
+  // - see applyStateClasses.
+  private stateClasses = new WeakMap<
+    SVGElement,
+    { hovered: SVGGElement | null; selected: Set<SVGGElement> }
+  >();
   private visibleFeatures = new Set<Id>();
   private isExporting: boolean = false;
   constructor(ogma: Ogma, store: Store) {
@@ -396,39 +405,50 @@ export class Shapes extends Renderer<SVGLayer> {
     }
   }
 
+  /**
+   * Puts `annotation-hovered`/`annotation-selected` on the current targets
+   * in `root`. The elements are reused across renders, so the ones marked
+   * last time (per root) are remembered: only elements whose state changed
+   * get a class added or removed, and none is left on an annotation that is
+   * no longer hovered or selected.
+   */
   private applyStateClasses(
     root: SVGElement,
-    hoveredFeature: string | number | null,
-    selectedFeatures: Set<string | number>
+    hoveredFeature: Id | null,
+    selectedFeatures: Set<Id>
   ) {
-    // Drop the classes from the last render first: the elements are reused
-    // across renders, so they would otherwise stay on every annotation that
-    // was ever hovered or selected.
-    root
-      .querySelectorAll(".annotation-hovered, .annotation-selected")
-      .forEach((el) =>
-        el.classList.remove("annotation-hovered", "annotation-selected")
-      );
-
-    // Apply hover state
-    if (hoveredFeature !== null) {
-      const hoveredElement = root.querySelector(
-        `[data-annotation="${hoveredFeature}"]`
-      );
-      if (hoveredElement) {
-        hoveredElement.classList.add("annotation-hovered");
-      }
+    let marked = this.stateClasses.get(root);
+    if (!marked) {
+      marked = { hovered: null, selected: new Set() };
+      this.stateClasses.set(root, marked);
     }
 
-    // Apply selected state
-    selectedFeatures.forEach((featureId) => {
-      const selectedElement = root.querySelector(
-        `[data-annotation="${featureId}"]`
-      );
-      if (selectedElement) {
-        selectedElement.classList.add("annotation-selected");
-      }
-    });
+    const hovered =
+      hoveredFeature === null ? null : this.elementIn(root, hoveredFeature);
+    if (hovered !== marked.hovered) {
+      marked.hovered?.classList.remove(HOVERED_CLASS);
+      hovered?.classList.add(HOVERED_CLASS);
+      marked.hovered = hovered;
+    }
+
+    const selected = new Set<SVGGElement>();
+    for (const id of selectedFeatures) {
+      const element = this.elementIn(root, id);
+      if (element) selected.add(element);
+    }
+    for (const element of marked.selected) {
+      if (!selected.has(element)) element.classList.remove(SELECTED_CLASS);
+    }
+    for (const element of selected) {
+      if (!marked.selected.has(element)) element.classList.add(SELECTED_CLASS);
+    }
+    marked.selected = selected;
+  }
+
+  /** The rendered element of annotation `id`, if it's inside `root`. */
+  private elementIn(root: SVGElement, id: Id): SVGGElement | null {
+    const element = this.features.get(id);
+    return element && root.contains(element) ? element : null;
   }
 
   public refresh = (): void => {

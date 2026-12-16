@@ -108,6 +108,9 @@ export class InteractionController extends EventTarget {
         passive: false,
         capture: true
       });
+      container.addEventListener("mouseleave", this.onMouseLeave, {
+        passive: true
+      });
     }
 
     // Ogma's own node dragging doesn't go through this controller's
@@ -253,6 +256,16 @@ export class InteractionController extends EventTarget {
     }
 
     this.setCursor(newHoveredId === null ? cursors.default : cursors.pointer);
+  };
+
+  // onMouseMove only sees moves inside the container, so the hover (and the
+  // pointer cursor) would otherwise stay on the last annotation under the
+  // pointer once it leaves the graph.
+  private onMouseLeave = () => {
+    const state = this.store.getState();
+    if (state.isDragging) return;
+    if (state.hoveredFeature !== null) state.setHoveredFeature(null);
+    this.setCursor(cursors.default);
   };
 
   private onMouseClick = () => {
@@ -497,6 +510,7 @@ export class InteractionController extends EventTarget {
       container.removeEventListener("mousedown", this.onMouseDown, false);
       container.removeEventListener("mouseup", this.onMouseUp, true);
       container.removeEventListener("wheel", this.onWheel, true);
+      container.removeEventListener("mouseleave", this.onMouseLeave);
     }
     this.ogma.events.off(this.onNativeDragStart);
     this.ogma.events.off(this.onNativeDragEnd);
