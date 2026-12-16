@@ -436,6 +436,9 @@ export class TextArea {
     const isFixedSize = annotation.properties.style?.fixedSize;
 
     if (isFixedSize) {
+      // Note: the textarea shows the raw formatting markers, so the box is
+      // sized for the raw text; once committed, the renderer wraps the
+      // (shorter) stripped text, which may leave a little spare height.
       // Temporarily collapse height so scrollHeight reflects actual content
       const prevHeight = this.textarea.style.height;
       this.textarea.style.height = "0px";
