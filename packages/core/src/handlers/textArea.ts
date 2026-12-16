@@ -346,8 +346,13 @@ export class TextArea {
   /** Cmd/Ctrl+B / I / U and Cmd/Ctrl+Shift+X toggle inline formatting
    * (**bold**, *italic*, __underline__, ~~strike~~) around the selection. */
   private getShortcutFormat(evt: KeyboardEvent): RichFormat | null {
-    if (!(evt.metaKey || evt.ctrlKey) || evt.altKey) return null;
-    const key = evt.key.toLowerCase();
+    if (!(evt.metaKey || evt.ctrlKey) || evt.altKey || evt.isComposing)
+      return null;
+    // On non-Latin layouts `key` is e.g. "и" for the B key; fall back to the
+    // physical key then.
+    const key = /^[a-z]$/i.test(evt.key)
+      ? evt.key.toLowerCase()
+      : evt.code.replace(/^Key/, "").toLowerCase();
     if (key === "b" && !evt.shiftKey) return FORMAT_BOLD;
     if (key === "i" && !evt.shiftKey) return FORMAT_ITALIC;
     if (key === "u" && !evt.shiftKey) return FORMAT_UNDERLINE;
