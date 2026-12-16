@@ -74,6 +74,21 @@ const isSpace = (c: string | undefined) =>
 const isEscapable = (c: string | undefined) =>
   c === "*" || c === "_" || c === "~" || c === "\\";
 
+const isWordChar = (c: string | undefined) =>
+  c !== undefined && /[\p{L}\p{N}]/u.test(c);
+
+/** `__` inside a word (`snake__case__name`) is not underline, as in
+ * markdown: an opener can't follow a letter/digit and a closer can't be
+ * followed by one. `*`, `**` and `~~` may still act inside words. */
+const blockedIntraword = (
+  text: string,
+  i: number,
+  len: number,
+  flag: number,
+  open: boolean
+) =>
+  flag === FORMAT_UNDERLINE && isWordChar(open ? text[i - 1] : text[i + len]);
+
 function markerAt(text: string, i: number): [string, number] | null {
   for (const m of MARKERS) if (text.startsWith(m[0], i)) return m;
   return null;
@@ -172,7 +187,10 @@ function parseUncached(text: string, detail: boolean): ParsedRichText {
     const [str, flag] = m;
     if (out.active & flag) {
       // Closer: only if preceded by a non-space (else keep literal).
-      if (!isSpace(text[i - 1])) {
+      if (
+        !isSpace(text[i - 1]) &&
+        !blockedIntraword(text, i, str.length, flag, false)
+      ) {
         out.toggle(i, str.length, flag, false);
         i += str.length;
         continue;
@@ -180,6 +198,7 @@ function parseUncached(text: string, detail: boolean): ParsedRichText {
     } else if (
       !closeOnlyAt[i] &&
       !isSpace(text[i + str.length]) &&
+      !blockedIntraword(text, i, str.length, flag, true) &&
       hasCloserAfter(closers, flag, i + str.length)
     ) {
       out.toggle(i, str.length, flag, true);
@@ -313,7 +332,10 @@ function findClosers(
       k++;
       continue;
     }
-    if (!isSpace(text[k - 1])) {
+    if (
+      !isSpace(text[k - 1]) &&
+      !blockedIntraword(text, k, m[0].length, m[1], false)
+    ) {
       const list = closers.get(m[1]);
       if (list) list.push(k);
       else closers.set(m[1], [k]);

@@ -277,3 +277,20 @@ describe("parseRichText cache", () => {
     expect(parseRichText("*t0*").plain).toBe("t0");
   });
 });
+
+describe("underscores inside words", () => {
+  it("keeps snake__case__names literal", () => {
+    const parsed = parseRichText("snake__case__name");
+    expect(parsed.plain).toBe("snake__case__name");
+    expect(parsed.used).toBe(0);
+  });
+
+  it("still underlines at word boundaries and next to punctuation", () => {
+    expect(parseRichText("a __b__ c").used).toBe(4);
+    expect(parseRichText("(__b__).").plain).toBe("(b).");
+  });
+
+  it("does not restrict * inside words", () => {
+    expect(parseRichText("a*b*c").plain).toBe("abc");
+  });
+});
