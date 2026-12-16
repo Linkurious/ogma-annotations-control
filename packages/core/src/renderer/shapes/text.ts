@@ -11,6 +11,14 @@ import {
   getTextSize
 } from "../../utils/utils";
 import {
+  FORMAT_BOLD,
+  FORMAT_ITALIC,
+  FORMAT_STRIKE,
+  FORMAT_UNDERLINE,
+  parseRichText,
+  type RichLink
+} from "../../utils/richText";
+import {
   createMarkdownLinkPattern,
   createUrlPattern,
   escapeRegExp,
@@ -372,6 +380,173 @@ function appendLineWithLinks(
   }
 }
 
+/** Font shorthand used to measure/wrap rich text. pretext lays a text out
+ * with a single font, so when any run is bold the whole text is measured
+ * with the bold face: lines then wrap a little earlier than strictly needed
+ * for the regular runs, but a bold run can never overflow the box. Italic
+ * is handled the same way (`italic bold 12px X` is a valid shorthand). */
+function richFontString(fontString: string, used: number): string {
+  let font = fontString;
+  if (used & FORMAT_BOLD && !font.startsWith("bold ")) font = `bold ${font}`;
+  if (used & FORMAT_ITALIC) font = `italic ${font}`;
+  return font;
+}
+
+/** CSS font shorthand for pretext / metrics, with the "bold " prefix folded
+ * in (a plain `font-weight` attribute would not reach pretext). */
+function buildFontString(
+  bold: boolean,
+  size: number,
+  font: string | undefined
+): string {
+  return `${bold ? "bold " : ""}${size}px ${font}`.replace(/(px)+/g, "px");
+}
+
+/** Parses `content`'s inline formatting and wraps the resulting plain text
+ * to `maxWidth`. Shared by drawContent and isTextTruncated so the auto-fit
+ * measurement can't drift from what is drawn. */
+function layoutRichContent(
+  content: string,
+  fontString: string,
+  maxWidth: number,
+  lineHeight: number
+) {
+  const rich = parseRichText(content);
+  const prepared = prepareWithSegments(
+    rich.plain,
+    richFontString(fontString, rich.used),
+    { whiteSpace: "pre-wrap", wordBreak: "normal" }
+  );
+  const { lines } = layoutWithLines(prepared, maxWidth, lineHeight);
+  return { rich, prepared, lines };
+}
+
+/** Each wrapped line's `[start, end)` offset in `plain`. The line's start
+ * cursor locates it through the segment offsets; when that doesn't land on
+ * the line's text (mid-segment breaks, collapsed whitespace) it falls back to
+ * searching forward from the previous line's end. */
+function getLineRanges(
+  plain: string,
+  segments: string[],
+  lines: Array<{
+    text: string;
+    start: { segmentIndex: number; graphemeIndex: number };
+  }>
+): Array<[number, number]> {
+  const segmentStart: number[] = [];
+  let offset = 0;
+  for (const segment of segments) {
+    segmentStart.push(offset);
+    offset += segment.length;
+  }
+  const ranges: Array<[number, number]> = [];
+  let searchFrom = 0;
+  for (const line of lines) {
+    const { segmentIndex, graphemeIndex } = line.start;
+    let start = segmentStart[segmentIndex] ?? -1;
+    if (
+      graphemeIndex !== 0 ||
+      start < searchFrom ||
+      !plain.startsWith(line.text, start)
+    ) {
+      start = plain.indexOf(line.text, searchFrom);
+    }
+    if (start === -1) start = searchFrom;
+    ranges.push([start, start + line.text.length]);
+    searchFrom = start + line.text.length;
+  }
+  return ranges;
+}
+
+/** Applies a run's formatting to the (nested) tspan that renders it. */
+function styleRunTspan(tspan: SVGTSpanElement, flags: number): void {
+  if (flags & FORMAT_BOLD) tspan.setAttribute("font-weight", "bold");
+  if (flags & FORMAT_ITALIC) tspan.setAttribute("font-style", "italic");
+  const decorations = [
+    flags & FORMAT_UNDERLINE ? "underline" : "",
+    flags & FORMAT_STRIKE ? "line-through" : ""
+  ].filter(Boolean);
+  if (decorations.length)
+    tspan.setAttribute("text-decoration", decorations.join(" "));
+}
+
+/** Appends one wrapped line (`plain[start, end)`) to `tspan`. The line is
+ * cut at every formatting change and every link edge; each piece becomes a
+ * text node, wrapped in a styled tspan when it is formatted and in an `<a>`
+ * when it is (part of) a link - so a formatted link label keeps its link,
+ * and a link split by a style change stays one link target. Markdown link
+ * ranges come from the parser; bare URLs are matched on the line's text. */
+function appendRichLine(
+  tspan: SVGTSpanElement,
+  plain: string,
+  flags: Uint8Array,
+  start: number,
+  end: number,
+  mdLinks: RichLink[],
+  suffix = ""
+): void {
+  const text = plain.slice(start, end);
+  interface LineLink {
+    from: number;
+    to: number;
+    href: string;
+    glued: boolean;
+  }
+  const lineLinks: LineLink[] = [];
+  for (const l of mdLinks) {
+    const from = Math.max(l.start, start) - start;
+    const to = Math.min(l.end, end) - start;
+    if (to > from) lineLinks.push({ from, to, href: l.href, glued: true });
+  }
+  const urlPattern = cachedUrlPattern;
+  urlPattern.lastIndex = 0;
+  let um: RegExpExecArray | null;
+  while ((um = urlPattern.exec(text)) !== null) {
+    const from = um.index;
+    const to = from + um[0].length;
+    if (lineLinks.some((l) => from < l.to && to > l.from)) continue;
+    lineLinks.push({ from, to, href: um[0], glued: false });
+  }
+
+  const cuts = new Set<number>([0, text.length]);
+  for (let i = 1; i < text.length; i++) {
+    if (flags[start + i] !== flags[start + i - 1]) cuts.add(i);
+  }
+  for (const l of lineLinks) {
+    cuts.add(l.from);
+    cuts.add(l.to);
+  }
+  const points = [...cuts].sort((m, n) => m - n);
+
+  for (let k = 0; k + 1 < points.length; k++) {
+    const from = points[k];
+    const to = points[k + 1];
+    if (to <= from) continue;
+    const link = lineLinks.find((l) => from >= l.from && to <= l.to);
+    let piece = text.slice(from, to);
+    if (link?.glued) piece = piece.replace(/\u00a0/g, " ");
+    let node: Node = document.createTextNode(piece);
+    const runFlags = flags[start + from];
+    if (runFlags) {
+      const span = createSVGElement<SVGTSpanElement>("tspan");
+      styleRunTspan(span, runFlags);
+      span.appendChild(node);
+      node = span;
+    }
+    if (link) {
+      const a = document.createElementNS("http://www.w3.org/2000/svg", "a");
+      a.setAttribute("href", link.href);
+      a.setAttribute("target", "_blank");
+      a.setAttribute("rel", "noopener noreferrer");
+      a.setAttribute("class", ANNOTATION_LINK_CLASS);
+      a.appendChild(node);
+      node = a;
+    }
+    tspan.appendChild(node);
+  }
+  if (suffix) tspan.appendChild(document.createTextNode(suffix));
+}
+
 /** Truncates `text` (already run through `extractMarkdownLinks`) to
  * whatever fits `maxWidth` on a single visual line, appending "…" when it
  * doesn't fit whole. Reuses the same `@chenglou/pretext` layout already
@@ -417,17 +592,13 @@ export function isTextTruncated(
   } = annotation.properties.style || {};
   const size = getEffectiveFontSize(fontSize, fontScale);
   const lineHeight = size * TEXT_LINE_HEIGHT;
-  const fontString =
-    `${fontWeight === "bold" ? "bold " : ""}${size}px ${font}`.replace(
-      /(px)+/g,
-      "px"
-    );
-  const { measureText } = extractMarkdownLinks(content);
-  const prepared = prepareWithSegments(measureText, fontString, {
-    whiteSpace: "pre-wrap",
-    wordBreak: "normal"
-  });
-  const { lines } = layoutWithLines(prepared, width - padding * 2, lineHeight);
+  const fontString = buildFontString(fontWeight === "bold", size, font);
+  const { lines } = layoutRichContent(
+    content,
+    fontString,
+    width - padding * 2,
+    lineHeight
+  );
   const authorSpan = getAuthorReservedHeight(annotation, state);
   const maxHeight =
     height - padding - contentBottomReserve(padding, authorSpan);
@@ -469,11 +640,11 @@ function drawContent(
   // measurement/wrap (which reads this exact string) and firstLineDy()'s
   // metrics cache (keyed on it below) account for bold's wider glyphs -
   // a plain `font-weight` SVG attribute wouldn't reach either of those.
-  const fontString =
-    `${fontWeight === "bold" ? "bold " : ""}${effectiveFontSize}px ${font}`.replace(
-      /(px)+/g,
-      "px"
-    );
+  const fontString = buildFontString(
+    fontWeight === "bold",
+    effectiveFontSize,
+    font
+  );
   const maxWidth = width - padding * 2;
 
   // Scalable (non-fixedSize) text's on-screen size is effectiveFontSize *
@@ -531,28 +702,30 @@ function drawContent(
   const content = annotation.properties.content || "";
 
   if (content.length > 0 && !contentTooSmall) {
-    // Markdown links are substituted with their (glued) label before this
-    // ever reaches pretext - see extractMarkdownLinks - so word-wrap can't
-    // split a multi-word label across two lines.
-    const { measureText, links } = extractMarkdownLinks(content);
-    // Built once for the whole content block, not once per visual line.
-    const linkMatcher = buildLinkMatcher(links);
-    const prepared = prepareWithSegments(measureText, fontString, {
-      whiteSpace: "pre-wrap",
-      wordBreak: "normal"
-    });
-    const { lines } = layoutWithLines(prepared, maxWidth, lineHeight);
+    // Inline formatting markers (**bold**, *italic*, __underline__,
+    // ~~strike~~) are stripped for layout; `flags` keeps the per-character
+    // formatting so each wrapped line can be split back into styled runs.
+    // Markdown `[label](url)` links are also resolved here: only the
+    // label stays in `plain`, with its spaces glued (non-breaking) so
+    // word-wrap can't split a multi-word label across two lines, and the
+    // link comes back as a range of `plain`.
+    const { rich, prepared, lines } = layoutRichContent(
+      content,
+      fontString,
+      maxWidth,
+      lineHeight
+    );
 
     const maxLineCount = Math.max(1, Math.floor(maxHeight / lineHeight));
     const visibleLines = lines.slice(0, maxLineCount);
 
-    if (lines.length > maxLineCount && visibleLines.length > 0) {
-      const last = visibleLines[visibleLines.length - 1];
-      visibleLines[visibleLines.length - 1] = {
-        ...last,
-        text: last.text.trimEnd() + "…"
-      };
-    }
+    const lineRanges = getLineRanges(
+      rich.plain,
+      prepared.segments,
+      visibleLines
+    );
+
+    const truncated = lines.length > maxLineCount && visibleLines.length > 0;
 
     const textEl = createSVGElement<SVGTextElement>("text");
     textEl.setAttribute("font-size", `${effectiveFontSize}`);
@@ -576,7 +749,22 @@ function drawContent(
       const tspan = createSVGElement<SVGTSpanElement>("tspan");
       tspan.setAttribute("x", "0");
       tspan.setAttribute("y", `${firstDy + i * lineHeight}`);
-      appendLineWithLinks(tspan, line.text, linkMatcher);
+      let [start, end] = lineRanges[i];
+      let suffix = "";
+      if (truncated && i === visibleLines.length - 1) {
+        // Trim, then add "…".
+        end = start + line.text.trimEnd().length;
+        suffix = "…";
+      }
+      appendRichLine(
+        tspan,
+        rich.plain,
+        rich.flags,
+        start,
+        end,
+        rich.links,
+        suffix
+      );
       textEl.appendChild(tspan);
     });
 
@@ -584,11 +772,11 @@ function drawContent(
   }
 
   if (renderAuthorLine && resolvedAuthorStyle) {
-    const authorFontString =
-      `${resolvedAuthorStyle.fontWeight === "bold" ? "bold " : ""}${authorFontSize}px ${resolvedAuthorStyle.font}`.replace(
-        /(px)+/g,
-        "px"
-      );
+    const authorFontString = buildFontString(
+      resolvedAuthorStyle.fontWeight === "bold",
+      authorFontSize,
+      resolvedAuthorStyle.font
+    );
     const maxAuthorWidth = width - padding * 2;
     const { measureText: authorMeasureText, links: authorLinks } =
       extractMarkdownLinks(authorText!);
