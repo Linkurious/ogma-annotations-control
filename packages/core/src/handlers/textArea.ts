@@ -402,8 +402,9 @@ export class TextArea {
 
   private onKeydown = (evt: KeyboardEvent) => {
     const format = this.getShortcutFormat(evt);
+    const annotation = this.getAnnotation();
     // Only text annotations render the markers; comments stay plain.
-    if (format && !isComment(this.getAnnotation()!)) {
+    if (format && annotation && !isComment(annotation)) {
       evt.preventDefault();
       evt.stopPropagation();
       this.applyFormat(format);
