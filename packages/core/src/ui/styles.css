@@ -672,11 +672,14 @@ input:checked + .toggle-slider:before {
 @keyframes oa-toolbar-pop-in {
   from {
     opacity: 0;
-    transform: translate(-50%, calc(-100% + 6px));
+    transform: rotate(var(--oa-toolbar-rotation, 0rad))
+      translateX(var(--oa-toolbar-shift, 0px))
+      translate(-50%, calc(-100% + 6px));
   }
   to {
     opacity: 1;
-    transform: translate(-50%, -100%);
+    transform: rotate(var(--oa-toolbar-rotation, 0rad))
+      translateX(var(--oa-toolbar-shift, 0px)) translate(-50%, -100%);
   }
 }
 
@@ -688,7 +691,14 @@ input:checked + .toggle-slider:before {
   position: absolute;
   left: 0;
   top: 0;
-  transform: translate(-50%, -100%);
+  /* Pivot on the anchor point, and undo the graph rotation Ogma applies to
+     the anchor (set by ContextToolbar) so the pill stays upright. The
+     horizontal shift that keeps it inside the container comes after the
+     rotation, so it moves the pill along the screen's x axis whatever the
+     view angle (a margin would be turned with the anchor). */
+  transform-origin: 0 0;
+  transform: rotate(var(--oa-toolbar-rotation, 0rad))
+    translateX(var(--oa-toolbar-shift, 0px)) translate(-50%, -100%);
   animation: oa-toolbar-pop-in 150ms ease-out;
 
   background: var(--oa-toolbar-bg);
@@ -699,18 +709,21 @@ input:checked + .toggle-slider:before {
 /* Placed below the anchor when there is no room above it (see
    `ContextToolbar`'s `placePill`). */
 .annotation-style-toolbar.is-below {
-  transform: translate(-50%, 0);
+  transform: rotate(var(--oa-toolbar-rotation, 0rad))
+    translateX(var(--oa-toolbar-shift, 0px)) translate(-50%, 0);
   animation-name: oa-toolbar-pop-in-below;
 }
 
 @keyframes oa-toolbar-pop-in-below {
   from {
     opacity: 0;
-    transform: translate(-50%, -6px);
+    transform: rotate(var(--oa-toolbar-rotation, 0rad))
+      translateX(var(--oa-toolbar-shift, 0px)) translate(-50%, -6px);
   }
   to {
     opacity: 1;
-    transform: translate(-50%, 0);
+    transform: rotate(var(--oa-toolbar-rotation, 0rad))
+      translateX(var(--oa-toolbar-shift, 0px)) translate(-50%, 0);
   }
 }
 

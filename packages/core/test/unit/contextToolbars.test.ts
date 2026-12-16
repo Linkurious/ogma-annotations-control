@@ -46,6 +46,7 @@ import type {
   ToolbarItem
 } from "../../src/ui/toolbar/cells/types";
 import { fitPopover } from "../../src/ui/toolbar/cells/dropdown";
+import { getScreenAlignedExtent } from "../../src/ui/toolbar/ContextToolbar";
 
 /** Minimal fake `AnnotationState` covering only what `renderText`/`renderBox`
  * read - no need to spin up a real store for a pure rendering test. */
@@ -1218,7 +1219,117 @@ describe("ui/toolbar placement (ContextToolbar)", () => {
 
     // Midpoint x = 0, pill is 200px wide, so its left edge is at -100.
     expect(pill.classList.contains("is-below")).toBe(false);
-    expect(pill.style.marginLeft).toBe("100px");
+    expect(pill.style.getPropertyValue("--oa-toolbar-shift")).toBe("100px");
     toolbar.destroy();
+  });
+
+  describe("on a rotated view", () => {
+    const setRotation = (rotation: number) =>
+      (
+        control as unknown as {
+          store: { getState: () => AnnotationState };
+        }
+      ).store
+        .getState()
+        .setRotation(rotation);
+
+    // Graph offset of a point `d` screen pixels straight up from `center`
+    // (screen-up in graph space is (sin, -cos) * d on a view turned by
+    // `rotation`, ignoring zoom).
+    const above = (center: Point, d: number, rotation: number) => ({
+      x: center.x + d * Math.sin(rotation),
+      y: center.y - d * Math.cos(rotation)
+    });
+
+    const mountBox = (box: Box) => {
+      const added = control.add(box).getAnnotations().features[0] as Box;
+      const toolbar = new BoxContextToolbar({ control });
+      control.select(added.id);
+      vi.advanceTimersByTime(200);
+      return {
+        toolbar,
+        pill: document.querySelector<HTMLElement>(".annotation-style-toolbar")!
+      };
+    };
+
+    it("keeps the pill upright by undoing the view rotation", () => {
+      setRotation(0.5);
+      const { toolbar, pill } = mountBox(createBox(250, 250, 100, 60));
+      expect(pill.style.getPropertyValue("--oa-toolbar-rotation")).toBe(
+        "0.5rad"
+      );
+      toolbar.destroy();
+    });
+
+    it("anchors a box's pill above its on-screen bounding box", () => {
+      // Turned a quarter turn, the 100x60 box is 100 tall on screen.
+      const rotation = Math.PI / 2;
+      setRotation(rotation);
+      const { toolbar } = mountBox(createBox(250, 270, 100, 60));
+      const zoom = control.getZoom();
+      const expected = above({ x: 300, y: 300 }, 50 + 12 / zoom, rotation);
+
+      expect(placements.at(-1)!.x).toBeCloseTo(expected.x);
+      expect(placements.at(-1)!.y).toBeCloseTo(expected.y);
+      toolbar.destroy();
+    });
+
+    it("anchors a text's pill above the box, which stays screen-aligned", () => {
+      const rotation = Math.PI / 2;
+      setRotation(rotation);
+      const added = control
+        .add(createText(250, 270, 100, 60, "upright"))
+        .getAnnotations().features[0] as Text;
+      const toolbar = new TextAnnotationToolbar({ control });
+      control.select(added.id);
+      vi.advanceTimersByTime(200);
+      const zoom = control.getZoom();
+      const expected = above({ x: 300, y: 300 }, 30 + 12 / zoom, rotation);
+
+      expect(placements.at(-1)!.x).toBeCloseTo(expected.x);
+      expect(placements.at(-1)!.y).toBeCloseTo(expected.y);
+      toolbar.destroy();
+    });
+  });
+});
+
+describe("ui/toolbar getScreenAlignedExtent", () => {
+  const square: [number, number][] = [
+    [0, 0],
+    [100, 0],
+    [100, 40],
+    [0, 40]
+  ];
+
+  it("is the plain bounding box without rotation", () => {
+    const { center, halfHeight } = getScreenAlignedExtent(square, 0);
+    expect(center.x).toBeCloseTo(50);
+    expect(center.y).toBeCloseTo(20);
+    expect(halfHeight).toBeCloseTo(20);
+  });
+
+  it("measures the height along the screen's vertical axis", () => {
+    const quarter = getScreenAlignedExtent(square, Math.PI / 2);
+    expect(quarter.center.x).toBeCloseTo(50);
+    expect(quarter.center.y).toBeCloseTo(20);
+    expect(quarter.halfHeight).toBeCloseTo(50);
+
+    // A 45° turn: the on-screen height is (w + h) / sqrt(2).
+    const diagonal = getScreenAlignedExtent(square, Math.PI / 4);
+    expect(diagonal.halfHeight).toBeCloseTo(140 / Math.SQRT2 / 2);
+  });
+
+  it("centers on the on-screen bounding box of an uneven outline", () => {
+    // A triangle pointing up: its vertices' bounding box is centered on
+    // (50, 50) at angle 0; turned 180°, it is the same box.
+    const triangle: [number, number][] = [
+      [50, 0],
+      [100, 100],
+      [0, 100]
+    ];
+    const flipped = getScreenAlignedExtent(triangle, Math.PI);
+    expect(flipped.center.x).toBeCloseTo(50);
+    expect(flipped.center.y).toBeCloseTo(50);
+    expect(flipped.halfHeight).toBeCloseTo(50);
   });
 });

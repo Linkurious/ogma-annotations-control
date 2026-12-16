@@ -430,12 +430,16 @@ describe("Comments", () => {
       // Far from any node, so this comment's connector doesn't attach to n1.
       return screenToPage({ x: 0, y: -50 });
     });
-    await drawComment(session, pos);
+    // Give it content so it survives deselection, then leave edit mode:
+    // while editing, the editor overlay covers the comment and a press on
+    // it goes to the textarea instead of starting a drag.
+    await drawComment(session, pos, "note");
 
     const { commentScreen, nodeScreen } = await session.page.evaluate(() => {
       const comment = editor
         .getAnnotations()
         .features.find((f) => f.properties.type === "comment") as any;
+      editor.unselect();
       const [cx, cy] = comment.geometry.coordinates;
       return {
         commentScreen: screenToPage({ x: cx, y: cy }),
