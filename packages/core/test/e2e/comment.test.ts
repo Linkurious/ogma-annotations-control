@@ -821,8 +821,8 @@ describe("Comments", () => {
   }, 10000);
 
   // Regression / clarity: re-opening an ALREADY-CREATED comment needs two
-  // separate clicks - the first click only selects it (TextHandler.onClick's
-  // justActivated gate deliberately skips entering edit mode on the very
+  // separate clicks - the first click only selects it (TextHandler.activateText's
+  // isSelectedByPress check deliberately skips entering edit mode on the very
   // click that selected the comment), the second click is what actually
   // enters edit mode. This is the "am I editing or adding text" ambiguity -
   // asserting each click's effect on its own makes the two-step gesture

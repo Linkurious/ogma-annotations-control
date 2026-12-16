@@ -83,9 +83,8 @@ export class AnnotationEditor extends EventTarget {
     // Clicking an already-selected sibling to drag it doesn't change
     // selectedFeatures, so the subscription below wouldn't switch its
     // handler onto it on its own - do it here too. Only when actually
-    // switching id: re-running this on a comment already tracked would
-    // reset TextHandler's justActivated and break its double-click-to-edit
-    // gate.
+    // switching id: there's nothing to re-attach for the one already
+    // tracked.
     this.interaction.addEventListener(EVT_MOUSEDOWN_ANNOTATION, ((
       evt: CustomEvent<{ id: Id }>
     ) => {
