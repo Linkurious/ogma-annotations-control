@@ -383,7 +383,12 @@ function appendLineWithLinks(
 /** Font shorthand used to measure/wrap rich text. pretext lays a text out
  * with a single font, so when any run is bold the whole text is measured
  * with the bold face: lines then wrap a little earlier than strictly needed
- * for the regular runs, but a bold run can never overflow the box. */
+ * for the regular runs, but a bold run can never overflow the box.
+ *
+ * Known limitation: italic (and bold-italic) is not measured separately, so
+ * in fonts where it is wider than regular a line can overrun the box edge by
+ * a few pixels. Per-run measurement would need pretext to accept several
+ * fonts per text. */
 function richFontString(fontString: string, used: number): string {
   return used & FORMAT_BOLD && !fontString.startsWith("bold ")
     ? `bold ${fontString}`
