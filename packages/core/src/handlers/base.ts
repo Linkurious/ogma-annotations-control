@@ -57,8 +57,12 @@ export abstract class Handler<
 
     // Check if mouse was pressed before handler became active
     if (!this.dragging && state.mousePressed && state.mousePressPoint) {
-      // We missed the mousedown event - simulate it if we have a hovered handle
-      this.detectHandle(evt, this.ogma.view.getZoom());
+      // We missed the mousedown event - simulate it if we have a hovered
+      // handle. Keep the one hovered when the button went down (tracked on
+      // every move, and by handleMouseDown): detecting again here would test
+      // where the pointer has moved since, and a quick first move can
+      // already be off a small handle like an arrow's end.
+      if (!this.hoveredHandle) this.detectHandle(evt, this.ogma.view.getZoom());
       if (this.hoveredHandle) {
         this.dragStartPoint = state.mousePressPoint;
         this.onDragStart(evt);

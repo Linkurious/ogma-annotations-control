@@ -60,7 +60,8 @@ describe("Hovering while an annotation is selected", () => {
       return {
         selected: screenToPage({ x: -160, y: 0 }),
         other: screenToPage({ x: 160, y: 0 }),
-        id: other.id
+        id: other.id,
+        selectedId: selected.id
       };
     }, type);
   }
@@ -140,6 +141,28 @@ describe("Hovering while an annotation is selected", () => {
     }, 10000);
   }
 
+  const storeState = () =>
+    session.page.evaluate(() => {
+      const state = (
+        editor as unknown as {
+          store: { getState: () => { isDragging: boolean } };
+        }
+      ).store.getState();
+      return { isDragging: state.isDragging };
+    });
+
+  const geometryOf = (id: unknown) =>
+    session.page.evaluate((id) => {
+      const annotation = editor
+        .getAnnotations()
+        .features.find((f) => f.id === id)!;
+      return JSON.stringify([
+        annotation.geometry,
+        (annotation.properties as { width?: number }).width,
+        (annotation.properties as { height?: number }).height
+      ]);
+    }, id as string);
+
   const belowGraph = () =>
     session.page.evaluate(() => {
       const rect = ogma.getContainer()!.getBoundingClientRect();
@@ -150,13 +173,20 @@ describe("Hovering while an annotation is selected", () => {
     it(`clears the hover when a ${type} drag ends outside the graph`, async () => {
       const point = await addScene(type);
       const below = await belowGraph();
+      const before = await geometryOf(point.selectedId);
 
-      // Grab the selected annotation's body and drag it out below the graph.
+      // Grab the selected annotation's body, start the drag with a short
+      // move that stays on it, then drag it out below the graph.
       await session.page.mouse.move(point.selected.x, point.selected.y);
       await session.page.mouse.down();
-      await session.page.mouse.move(point.selected.x, below.y, { steps: 10 });
+      await session.page.mouse.move(point.selected.x + 2, point.selected.y);
+      expect((await storeState()).isDragging).toBe(true);
+      await session.page.mouse.move(point.selected.x + 2, below.y, {
+        steps: 10
+      });
       await session.page.mouse.up();
       await nextFrame();
+      expect(await geometryOf(point.selectedId)).not.toBe(before);
 
       const hover = await hoverState();
       expect(hover.hovered).toBeNull();
@@ -166,23 +196,56 @@ describe("Hovering while an annotation is selected", () => {
   }
 
   it("clears the hovered handle when a resize ends outside the graph", async () => {
-    const corner = await session.page.evaluate(() => {
+    const { corner, id } = await session.page.evaluate(() => {
       const text = createText(-60, -40, 120, 80, "resize");
       editor.add(text);
       editor.select(text.id);
-      return screenToPage({ x: 60, y: 40 });
+      return { corner: screenToPage({ x: 60, y: 40 }), id: text.id };
     });
     const below = await belowGraph();
+    const before = await geometryOf(id);
 
+    // Start the resize with a short move inside the corner's hit area.
     await session.page.mouse.move(corner.x, corner.y);
     await session.page.mouse.down();
-    await session.page.mouse.move(corner.x, below.y, { steps: 10 });
+    await session.page.mouse.move(corner.x + 2, corner.y + 2);
+    expect((await storeState()).isDragging).toBe(true);
+    await session.page.mouse.move(corner.x + 2, below.y, { steps: 10 });
     await session.page.mouse.up();
     await nextFrame();
+    expect(await geometryOf(id)).not.toBe(before);
 
     const hover = await hoverState();
     expect(hover.handle).toBe(-1);
     expect(hover.cursor).toBe("default");
+  }, 10000);
+
+  it("doesn't start a drag after a press released outside the graph", async () => {
+    const point = await addScene("box");
+    const { empty, below, corner } = await session.page.evaluate(() => {
+      const rect = ogma.getContainer()!.getBoundingClientRect();
+      return {
+        empty: screenToPage({ x: 0, y: 150 }),
+        below: { x: rect.left + rect.width / 2, y: rect.bottom + 20 },
+        // The selected box's top-left corner: a resize handle.
+        corner: screenToPage({ x: -220, y: -40 })
+      };
+    });
+    const before = await geometryOf(point.selectedId);
+
+    // A press on the empty graph, released outside it: the graph never
+    // sees the release.
+    await session.page.mouse.move(empty.x, empty.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(below.x, below.y, { steps: 5 });
+    await session.page.mouse.up();
+
+    // Then, with no button down, onto the selected box's handle and on.
+    await session.page.mouse.move(corner.x, corner.y, { steps: 5 });
+    await session.page.mouse.move(corner.x - 30, corner.y - 30, { steps: 5 });
+
+    expect((await storeState()).isDragging).toBe(false);
+    expect(await geometryOf(point.selectedId)).toBe(before);
   }, 10000);
 
   it("starts a drag whose first move already leaves the graph", async () => {

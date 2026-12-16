@@ -53,6 +53,7 @@ export class InteractionController extends EventTarget {
   // mousemove/mouseleave - see onMouseLeave.
   private pointerInside = false;
   private unsubscribeDragging: () => void;
+  private destroyed = false;
 
   // A locked annotation never attaches a Handler, so Handler.disablePanning() never runs either - handled here instead.
   private savedPan?: boolean;
@@ -114,6 +115,12 @@ export class InteractionController extends EventTarget {
         capture: true
       });
       container.addEventListener("mouseleave", this.onMouseLeave, {
+        passive: true
+      });
+      // onMouseUp only hears releases inside the container: without this, a
+      // press released outside would stay "pressed", and a later move over
+      // the selected annotation could start a drag with no button down.
+      window.addEventListener("mouseup", this.onWindowMouseUp, {
         passive: true
       });
     }
@@ -286,7 +293,16 @@ export class InteractionController extends EventTarget {
     if (!this.store.getState().isDragging) this.clearHover();
   };
 
+  private onWindowMouseUp = () => {
+    if (this.store.getState().mousePressed) {
+      this.store.setState({ mousePressed: false, mousePressPoint: null });
+    }
+  };
+
   private clearHoverIfOutside = () => {
+    // Queued before destroy() but run after it: leave the cursor alone, it
+    // may already belong to another controller on the same Ogma instance.
+    if (this.destroyed) return;
     if (!this.pointerInside && !this.store.getState().isDragging) {
       this.clearHover();
     }
@@ -544,9 +560,11 @@ export class InteractionController extends EventTarget {
       container.removeEventListener("mouseup", this.onMouseUp, true);
       container.removeEventListener("wheel", this.onWheel, true);
       container.removeEventListener("mouseleave", this.onMouseLeave);
+      window.removeEventListener("mouseup", this.onWindowMouseUp);
     }
     this.ogma.events.off(this.onNativeDragStart);
     this.ogma.events.off(this.onNativeDragEnd);
     this.unsubscribeDragging();
+    this.destroyed = true;
   }
 }
