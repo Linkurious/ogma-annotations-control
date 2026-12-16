@@ -108,7 +108,26 @@ interface MarkdownLinkSpan {
   href: string;
 }
 
+// Rendering and the auto-fit bisection parse the same content many times
+// per frame; the plain parse is pure, so keep the latest few results.
+// Callers must treat the result as read-only.
+const PARSE_CACHE_SIZE = 32;
+const parseCache = new Map<string, ParsedRichText>();
+
 export function parseRichText(text: string, detail = false): ParsedRichText {
+  if (detail) return parseUncached(text, true);
+  let parsed = parseCache.get(text);
+  if (!parsed) {
+    parsed = parseUncached(text, false);
+    if (parseCache.size >= PARSE_CACHE_SIZE) {
+      parseCache.delete(parseCache.keys().next().value!);
+    }
+    parseCache.set(text, parsed);
+  }
+  return parsed;
+}
+
+function parseUncached(text: string, detail: boolean): ParsedRichText {
   if (!text || (!/[*_~\\]/.test(text) && !text.includes("]("))) {
     return unformatted(text, detail);
   }

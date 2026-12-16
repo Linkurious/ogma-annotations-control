@@ -262,3 +262,18 @@ describe("toggleFormat", () => {
     });
   });
 });
+
+describe("parseRichText cache", () => {
+  it("returns the same result for the same text, never for detail parses", () => {
+    expect(parseRichText("**a**")).toBe(parseRichText("**a**"));
+    expect(parseRichText("**a**", true)).not.toBe(parseRichText("**a**", true));
+    expect(parseRichText("**a**", true).tokens).toHaveLength(2);
+  });
+
+  it("stays correct when more distinct texts than the cache holds are parsed", () => {
+    for (let i = 0; i < 100; i++) {
+      expect(parseRichText(`*t${i}*`).plain).toBe(`t${i}`);
+    }
+    expect(parseRichText("*t0*").plain).toBe("t0");
+  });
+});
