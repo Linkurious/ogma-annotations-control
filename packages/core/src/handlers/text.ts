@@ -600,6 +600,12 @@ export class TextHandler extends Handler<Text | Comment, Handle> {
       this.justActivated = false;
       return;
     }
+    // The press that selected this annotation only selects it - reached
+    // either from onDragEnd (a sub-unit "drag" from pointer jitter) or from
+    // onClick (the same gesture's click, once the handler is attached).
+    // Editing needs a further click on the selected annotation. (Comments
+    // get the same through justActivated above.)
+    if (this.interaction.isSelectedByPress(annotation.id)) return;
     if (isText(annotation) || isComment(annotation)) {
       this.startEditingText();
     }
