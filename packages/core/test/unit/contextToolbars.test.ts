@@ -1219,7 +1219,7 @@ describe("ui/toolbar placement (ContextToolbar)", () => {
 
     // Midpoint x = 0, pill is 200px wide, so its left edge is at -100.
     expect(pill.classList.contains("is-below")).toBe(false);
-    expect(pill.style.marginLeft).toBe("100px");
+    expect(pill.style.getPropertyValue("--oa-toolbar-shift")).toBe("100px");
     toolbar.destroy();
   });
 

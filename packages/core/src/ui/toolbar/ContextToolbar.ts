@@ -472,9 +472,10 @@ class ToolbarPill<A extends ToolbarAnnotation> {
     shift: number
   ) {
     this.root.classList.toggle("is-below", side === "bottom");
-    this.root.style.marginLeft = `${shift}px`;
     // Ogma turns the anchor with the graph; undo it so the pill stays
-    // upright (see `--oa-toolbar-rotation` in styles.css).
+    // upright, and shift it along the screen's x axis (see
+    // `--oa-toolbar-rotation`/`--oa-toolbar-shift` in styles.css).
+    this.root.style.setProperty("--oa-toolbar-shift", `${shift}px`);
     this.root.style.setProperty(
       "--oa-toolbar-rotation",
       `${this.control.getRotation()}rad`
