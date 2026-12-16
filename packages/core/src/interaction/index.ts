@@ -49,6 +49,11 @@ export class InteractionController extends EventTarget {
 
   private readonly DRAG_THRESHOLD = 3; // pixels
 
+  // Whether the pointer is inside the container, as of its last
+  // mousemove/mouseleave - see onMouseLeave.
+  private pointerInside = false;
+  private unsubscribeDragging: () => void;
+
   // A locked annotation never attaches a Handler, so Handler.disablePanning() never runs either - handled here instead.
   private savedPan?: boolean;
   private savedDrag?: boolean;
@@ -121,6 +126,15 @@ export class InteractionController extends EventTarget {
     // isDragging - turns off for the duration, same as an annotation drag.
     this.ogma.events.on("nodesDragStart", this.onNativeDragStart);
     this.ogma.events.on("nodesDragEnd", this.onNativeDragEnd);
+
+    // A drag that ends outside the graph left it during the drag, when
+    // onMouseLeave kept the hover - clear it now.
+    this.unsubscribeDragging = this.store.subscribe(
+      (state) => state.isDragging,
+      (isDragging) => {
+        if (!isDragging && !this.pointerInside) this.clearHover();
+      }
+    );
   }
 
   private onNativeDragStart = () => {
@@ -223,6 +237,7 @@ export class InteractionController extends EventTarget {
   }
 
   private onMouseMove = (evt: MouseEvent) => {
+    this.pointerInside = true;
     const screenPoint = clientToContainerPosition(
       evt,
       this.ogma.getContainer()
@@ -261,12 +276,18 @@ export class InteractionController extends EventTarget {
   // onMouseMove only sees moves inside the container, so the hover (and the
   // pointer cursor) would otherwise stay on the last annotation under the
   // pointer once it leaves the graph.
+  // A drag keeps its hover and cursor while it's outside, until it ends
+  // (see the isDragging subscription in the constructor).
   private onMouseLeave = () => {
+    this.pointerInside = false;
+    if (!this.store.getState().isDragging) this.clearHover();
+  };
+
+  private clearHover() {
     const state = this.store.getState();
-    if (state.isDragging) return;
     if (state.hoveredFeature !== null) state.setHoveredFeature(null);
     this.setCursor(cursors.default);
-  };
+  }
 
   private onMouseClick = () => {
     // Most click handling is now in mousedown/mouseup
@@ -514,5 +535,6 @@ export class InteractionController extends EventTarget {
     }
     this.ogma.events.off(this.onNativeDragStart);
     this.ogma.events.off(this.onNativeDragEnd);
+    this.unsubscribeDragging();
   }
 }

@@ -1,5 +1,11 @@
 import { Ogma, type Point } from "@linkurious/ogma";
-import { EVT_DRAG_END, EVT_DRAG, EVT_DRAG_START, cursors } from "../constants";
+import {
+  EVT_DRAG_END,
+  EVT_DRAG,
+  EVT_DRAG_START,
+  NONE,
+  cursors
+} from "../constants";
 import { Store } from "../store";
 import { Annotation, ClientMouseEvent, Cursor, Id } from "../types";
 import { clientToContainerPosition, getBrowserWindow } from "../utils/utils";
@@ -37,6 +43,14 @@ export abstract class Handler<
 
     // compute the distance between the mouse and the edges of te box
     if (!this.isActive()) return;
+
+    // This listens on the window, so it also sees moves outside the graph.
+    // There the annotation can't be hovered (InteractionController clears
+    // the hover on mouseleave); only a drag in progress keeps following.
+    if (!this.dragging && this.isOutsideContainer(evt)) {
+      this.clearHandleHover();
+      return;
+    }
 
     const state = this.store.getState();
 
@@ -81,6 +95,23 @@ export abstract class Handler<
       this.detectHandle(evt, this.ogma.view.getZoom());
     }
   };
+
+  private isOutsideContainer(evt: ClientMouseEvent): boolean {
+    const container = this.ogma.getContainer();
+    const target = (evt as MouseEvent).target;
+    return (
+      container !== null &&
+      target instanceof Node &&
+      !container.contains(target)
+    );
+  }
+
+  private clearHandleHover() {
+    this.hoveredHandle = undefined;
+    if (this.store.getState().hoveredHandle !== NONE) {
+      this.store.setState({ hoveredHandle: NONE });
+    }
+  }
 
   protected disablePanning = () => {
     this.ogmaPanningOption = Boolean(
