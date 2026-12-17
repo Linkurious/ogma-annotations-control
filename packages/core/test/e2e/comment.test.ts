@@ -338,6 +338,56 @@ describe("Comments", () => {
   // Regression test: the free end of a comment's connector arrow (the node
   // side, not the comment side) must be draggable away from its target and
   // stay detached - not snap back or drag the whole comment along with it.
+  it("should leave drag mode when a locked connector tip is pressed and moved fast", async () => {
+    const pos = await session.page.evaluate(() => {
+      editor.enableCommentDrawing({
+        offsetX: 50,
+        offsetY: -50,
+        ...demoStyles.comment
+      });
+      // On node n1 at (-100, -100)
+      return screenToPage({ x: -100, y: -100 });
+    });
+    await drawComment(session, pos, "note");
+
+    // Detaching is off by default, so the tip stays locked to the node.
+    const { endScreen, before } = await session.page.evaluate(() => {
+      const arrow = editor
+        .getAnnotations()
+        .features.find((f) => f.properties.type === "arrow") as any;
+      const end = arrow.geometry.coordinates[1];
+      editor.select(arrow.id);
+      return {
+        endScreen: screenToPage({ x: end[0], y: end[1] }),
+        before: JSON.stringify(arrow.geometry.coordinates)
+      };
+    });
+    await session.page.waitForTimeout(150);
+
+    // The first move already leaves the tip's small handle.
+    await session.page.mouse.move(endScreen.x, endScreen.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(endScreen.x + 20, endScreen.y + 20);
+    await session.page.mouse.move(endScreen.x + 40, endScreen.y + 40);
+    await session.page.mouse.up();
+
+    const after = await session.page.evaluate(() => {
+      const arrow = editor
+        .getAnnotations()
+        .features.find((f) => f.properties.type === "arrow") as any;
+      return {
+        isDragging: (
+          editor as unknown as {
+            store: { getState: () => { isDragging: boolean } };
+          }
+        ).store.getState().isDragging,
+        coordinates: JSON.stringify(arrow.geometry.coordinates)
+      };
+    });
+    expect(after.isDragging).toBe(false);
+    expect(after.coordinates).toBe(before);
+  }, 10000);
+
   it("should detach the arrow's node end when dragged away by hand", async () => {
     const pos = await session.page.evaluate(() => {
       editor.enableCommentDrawing({

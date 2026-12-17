@@ -248,6 +248,25 @@ describe("Hovering while an annotation is selected", () => {
     expect(await geometryOf(point.selectedId)).toBe(before);
   }, 10000);
 
+  it("doesn't resize a box from a handle the view has panned away from", async () => {
+    const point = await addScene("box");
+    const corner = await session.page.evaluate(() =>
+      screenToPage({ x: -220, y: -40 })
+    );
+    const before = await geometryOf(point.selectedId);
+
+    // Over the selected box's resize corner, then the view moves under the
+    // still pointer: the corner is no longer there.
+    await session.page.mouse.move(corner.x, corner.y);
+    await session.page.evaluate(() => ogma.view.setCenter({ x: -100, y: 0 }));
+    await session.page.mouse.down();
+    await session.page.mouse.move(corner.x - 20, corner.y - 20);
+    await session.page.mouse.move(corner.x - 40, corner.y - 40);
+    await session.page.mouse.up();
+
+    expect(await geometryOf(point.selectedId)).toBe(before);
+  }, 10000);
+
   it("starts a drag whose first move already leaves the graph", async () => {
     // A selected text running past the graph's bottom edge, grabbed just
     // inside the edge and moved straight out: the first move (outside)

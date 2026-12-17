@@ -8,7 +8,11 @@ import {
 } from "../constants";
 import { Store } from "../store";
 import { Annotation, ClientMouseEvent, Cursor, Id } from "../types";
-import { clientToContainerPosition, getBrowserWindow } from "../utils/utils";
+import {
+  clientToContainerPosition,
+  containerToClientPosition,
+  getBrowserWindow
+} from "../utils/utils";
 import { isAnnotationLinkTarget } from "../utils/rendering";
 
 export abstract class Handler<
@@ -57,15 +61,21 @@ export abstract class Handler<
 
     // Check if mouse was pressed before handler became active
     if (!this.dragging && state.mousePressed && state.mousePressPoint) {
-      // We missed the mousedown event - simulate it if we have a hovered
-      // handle. Keep the one hovered when the button went down (tracked on
-      // every move, and by handleMouseDown): detecting again here would test
-      // where the pointer has moved since, and a quick first move can
-      // already be off a small handle like an arrow's end.
-      if (!this.hoveredHandle) this.detectHandle(evt, this.ogma.view.getZoom());
+      // We missed the mousedown event - simulate it if the press was on a
+      // handle. Hit-test where the button went down, not where the pointer
+      // is now: a quick first move can already be off a small handle like
+      // an arrow's end. Not the handle cached from the last move either: it
+      // can be stale if the view panned under a still pointer, or if the
+      // press switched this shared handler to another annotation.
+      this.detectHandle(
+        this.pressPosition(state.mousePressPoint),
+        this.ogma.view.getZoom()
+      );
       if (this.hoveredHandle) {
         this.dragStartPoint = state.mousePressPoint;
-        this.onDragStart(evt);
+        // A handler can turn the drag down (a locked connector tip): then
+        // there's no drag to announce, and no dragend would ever follow.
+        if (!this.onDragStart(evt)) return;
         this.dispatchEvent(
           new CustomEvent(EVT_DRAG_START, {
             detail: {
@@ -85,6 +95,16 @@ export abstract class Handler<
     if (!this.dragging) this.detectHandle(evt, this.ogma.view.getZoom());
     else if (this.dragStartPoint) this.onDrag(evt);
   };
+
+  // The press point (graph coordinates, so it follows the view) as the
+  // client position detectHandle expects.
+  private pressPosition(point: Point): ClientMouseEvent {
+    const { x, y } = containerToClientPosition(
+      this.ogma.view.graphToScreenCoordinates(point),
+      this.ogma.getContainer()
+    );
+    return { clientX: x, clientY: y };
+  }
 
   handleMouseDown = (evt: MouseEvent): void => {
     // Don't intercept events on textarea - let it handle text selection
