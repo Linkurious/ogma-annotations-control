@@ -15,6 +15,10 @@ import {
 } from "../utils/utils";
 import { isAnnotationLinkTarget } from "../utils/rendering";
 
+// Presses (InteractionController records a new point object for each) that
+// have started an annotation drag - see Handler.startDragFromPress.
+const draggedPresses = new WeakSet<Point>();
+
 export abstract class Handler<
   T extends Annotation,
   Handle
@@ -45,72 +49,77 @@ export abstract class Handler<
     // Don't intercept events on textarea - let it handle text selection
     if ((evt as MouseEvent).target instanceof HTMLTextAreaElement) return;
 
-    // compute the distance between the mouse and the edges of te box
     if (!this.isActive()) return;
 
-    const state = this.store.getState();
-
-    // Check if mouse was pressed before handler became active. Once per
-    // press if this handler turns the drag down: retrying on every move
-    // would flip the hover, cursor and panning back and forth.
-    if (
-      !this.dragging &&
-      state.mousePressed &&
-      state.mousePressPoint &&
-      state.mousePressPoint !== this.rejectedPress
-    ) {
-      // We missed the mousedown event - simulate it if the press was on a
-      // handle. Hit-test where the button went down, not where the pointer
-      // is now: a quick first move can already be off a small handle like
-      // an arrow's end. Not the handle cached from the last move either: it
-      // can be stale if the view panned under a still pointer, or if the
-      // press switched this shared handler to another annotation.
-      const cursor = this.getCursor();
-      this.detectHandle(
-        this.pressPosition(state.mousePressPoint),
-        this.ogma.view.getZoom()
-      );
-      if (this.hoveredHandle) {
-        this.dragStartPoint = state.mousePressPoint;
-        if (this.onDragStart(evt)) {
-          this.dispatchEvent(
-            new CustomEvent(EVT_DRAG_START, {
-              detail: {
-                id: this.annotation,
-                position: {
-                  x: evt.clientX,
-                  y: evt.clientY
-                }
-              }
-            })
-          );
-          this.disablePanning();
-          return;
-        }
-        // Turned down (a locked connector tip): no drag to announce, and no
-        // dragend would ever follow. Put back the hover and cursor that
-        // InteractionController set for this move, which the hit test
-        // above replaced with the press point's.
-        this.rejectedPress = state.mousePressPoint;
-        this.clearHandleHover();
-        if (this.store.getState().hoveredFeature !== state.hoveredFeature)
-          this.store.getState().setHoveredFeature(state.hoveredFeature);
-        this.setCursor(cursor);
-      }
+    if (this.dragging) {
+      if (this.dragStartPoint) this.onDrag(evt);
+      return;
     }
+    if (this.startDragFromPress(evt)) return;
 
     // This listens on the window, so it also sees moves outside the graph.
     // There the annotation can't be hovered (InteractionController clears
     // the hover on mouseleave), even with a button held: only a drag in
     // progress, or one starting from the press above, keeps following.
-    if (!this.dragging && this.isOutsideContainer(evt)) {
-      this.clearHandleHover();
-      return;
-    }
-
-    if (!this.dragging) this.detectHandle(evt, this.ogma.view.getZoom());
-    else if (this.dragStartPoint) this.onDrag(evt);
+    if (this.isOutsideContainer(evt)) this.clearHandleHover();
+    else this.detectHandle(evt, this.ogma.view.getZoom());
   };
+
+  /**
+   * Starts a drag from the current press if it was on one of this
+   * annotation's handles - the drag starts on the first move, not on
+   * mousedown, which this handler may not have seen (it can attach in the
+   * middle of the press). Returns whether the drag started.
+   */
+  private startDragFromPress(evt: ClientMouseEvent): boolean {
+    const state = this.store.getState();
+    const press = state.mousePressPoint;
+    // Tried once per press if this handler turns the drag down: retrying on
+    // every move would flip the hover, cursor and panning back and forth.
+    // And one press drags one annotation, even when several selected ones
+    // have a handle under it.
+    if (
+      !state.mousePressed ||
+      !press ||
+      press === this.rejectedPress ||
+      draggedPresses.has(press)
+    )
+      return false;
+
+    // Hit-test where the button went down, not where the pointer is now: a
+    // quick first move can already be off a small handle like an arrow's
+    // end. Not the handle cached from the last move either: it can be stale
+    // if the view panned under a still pointer, or if the press switched
+    // this shared handler to another annotation.
+    const cursor = this.getCursor();
+    this.detectHandle(this.pressPosition(press), this.ogma.view.getZoom());
+    if (!this.hoveredHandle) return false;
+
+    this.dragStartPoint = press;
+    if (!this.onDragStart(evt)) {
+      // Turned down (a locked connector tip): no drag to announce, and no
+      // dragend would ever follow. Put back the hover and cursor that
+      // InteractionController set for this move, which the hit test above
+      // replaced with the press point's.
+      this.rejectedPress = press;
+      this.clearHandleHover();
+      if (this.store.getState().hoveredFeature !== state.hoveredFeature)
+        this.store.getState().setHoveredFeature(state.hoveredFeature);
+      this.setCursor(cursor);
+      return false;
+    }
+    draggedPresses.add(press);
+    this.dispatchEvent(
+      new CustomEvent(EVT_DRAG_START, {
+        detail: {
+          id: this.annotation,
+          position: { x: evt.clientX, y: evt.clientY }
+        }
+      })
+    );
+    this.disablePanning();
+    return true;
+  }
 
   // The press point (graph coordinates, so it follows the view) as the
   // client position detectHandle expects.
@@ -156,7 +165,14 @@ export abstract class Handler<
     return evt !== this.lastMoveInside;
   }
 
-  private clearHandleHover() {
+  /**
+   * Drops this handler's own handle hover, when the pointer isn't over one
+   * of its handles. The hovered annotation and the cursor are
+   * InteractionController's (it runs first on every mousemove): resetting
+   * them here would wipe out the hover of whatever other annotation is
+   * under the pointer.
+   */
+  protected clearHandleHover() {
     this.hoveredHandle = undefined;
     if (this.store.getState().hoveredHandle !== NONE) {
       this.store.setState({ hoveredHandle: NONE });

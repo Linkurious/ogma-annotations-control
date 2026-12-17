@@ -348,6 +348,92 @@ describe("Hovering while an annotation is selected", () => {
     await session.page.mouse.up();
   }, 10000);
 
+  it("drags one annotation when a press is on handles of two selected ones", async () => {
+    // A selected box whose top-left corner is under a selected arrow's tip.
+    const { press, boxId, arrowId } = await session.page.evaluate(() => {
+      const box = createBox(-100, -40, 120, 80);
+      const arrow = createArrow(-200, -100, -100, -40);
+      editor.add(box);
+      editor.add(arrow);
+      editor.select([box.id, arrow.id]);
+      const w = window as unknown as { dragStarts: unknown[] };
+      w.dragStarts = [];
+      editor.on("dragstart", (evt) => w.dragStarts.push(evt.id));
+      return {
+        press: screenToPage({ x: -100, y: -40 }),
+        boxId: box.id,
+        arrowId: arrow.id
+      };
+    });
+    const before = {
+      box: await geometryOf(boxId),
+      arrow: await geometryOf(arrowId)
+    };
+
+    // The first move already leaves both handles.
+    await session.page.mouse.move(press.x, press.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(press.x - 20, press.y - 20);
+    await session.page.mouse.move(press.x - 40, press.y - 40);
+    await session.page.mouse.up();
+
+    const moved = [
+      (await geometryOf(boxId)) !== before.box,
+      (await geometryOf(arrowId)) !== before.arrow
+    ];
+    expect(moved.filter(Boolean)).toHaveLength(1);
+    // And only that one was told it's being dragged.
+    expect(
+      await session.page.evaluate(
+        () => (window as unknown as { dragStarts: unknown[] }).dragStarts
+      )
+    ).toHaveLength(1);
+  }, 10000);
+
+  it("keeps editing when selecting text past the editor with a box also selected", async () => {
+    const point = await addScene("text");
+    await session.page.mouse.click(point.selected.x, point.selected.y);
+    await session.page.waitForSelector("textarea");
+    // A box selected too, far from where the gesture ends: its own text
+    // handler sees the same click.
+    const blank = await session.page.evaluate(() => {
+      const selected = editor.getSelectedAnnotations().features[0];
+      const box = createBox(-220, 150, 60, 40);
+      editor.add(box);
+      editor.select([selected.id, box.id]);
+      return screenToPage({ x: -60, y: 100 });
+    });
+    expect(await session.page.locator("textarea").count()).toBe(1);
+
+    await session.page.mouse.move(point.selected.x, point.selected.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(point.selected.x + 10, point.selected.y);
+    await session.page.mouse.move(blank.x, blank.y, { steps: 5 });
+    await session.page.mouse.up();
+
+    expect(await session.page.locator("textarea").count()).toBe(1);
+  }, 10000);
+
+  it("closes the editor on a keyboard-activated click outside after a click in it", async () => {
+    const point = await addScene("text");
+    // Already selected: a click starts editing, then a click in the editor.
+    await session.page.mouse.click(point.selected.x, point.selected.y);
+    await session.page.waitForSelector("textarea");
+    await session.page.mouse.click(point.selected.x, point.selected.y);
+
+    // A button outside the graph, activated from the keyboard: no press.
+    await session.page.evaluate(() => {
+      const button = document.createElement("button");
+      button.id = "outside";
+      button.textContent = "outside";
+      document.body.appendChild(button);
+      button.focus();
+    });
+    await session.page.keyboard.press("Enter");
+
+    expect(await session.page.locator("textarea").count()).toBe(0);
+  }, 10000);
+
   it("starts a drag whose first move already leaves the graph", async () => {
     // A selected text running past the graph's bottom edge, grabbed just
     // inside the edge and moved straight out: the first move (outside)

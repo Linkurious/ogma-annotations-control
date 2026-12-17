@@ -7,8 +7,7 @@ import {
   EVT_DRAG,
   EVT_COMPLETE_DRAWING,
   handleDetectionThreshold,
-  EVT_DRAG_START,
-  NONE
+  EVT_DRAG_START
 } from "../constants";
 import { Store } from "../store";
 import { ClientMouseEvent, Id, Polygon } from "../types";
@@ -125,12 +124,7 @@ export class PolygonHandler extends Handler<Polygon, Handle> {
         hoveredFeature: this.annotation
       });
     } else {
-      // Not over this annotation: only drop its own handle hover. The
-      // hovered annotation and the cursor are InteractionController's (it
-      // runs first on every mousemove) - resetting them here would wipe out
-      // the hover of whatever other annotation is under the pointer.
-      this.store.setState({ hoveredHandle: NONE });
-      this.hoveredHandle = undefined;
+      this.clearHandleHover();
     }
   }
 

@@ -29,7 +29,6 @@ import {
   containerToClientPosition,
   getBoxCenter,
   getBoxSize,
-  getBrowserWindow,
   MIN_FONT_SCALE,
   MAX_FONT_SCALE
 } from "../utils/utils";
@@ -126,13 +125,6 @@ export class TextHandler extends Handler<Text | Comment, Handle> {
   // after the *initial placement* drag completes too, not just a no-drag
   // click - see onDragEnd's commitChange() branch.
   private autoEditAfterDrag = false;
-  /**
-   * Whether the latest press started inside the editor's textarea. A drag
-   * selecting its text that's released outside the annotation still makes
-   * the browser fire `click` (on the common ancestor of the press and
-   * release targets), and that mustn't count as a click outside.
-   */
-  private pressStartedInEditor = false;
 
   constructor(
     ogma: Ogma,
@@ -251,11 +243,7 @@ export class TextHandler extends Handler<Text | Comment, Handle> {
       return;
     }
 
-    // Not over this annotation: only drop its own handle hover. The
-    // hovered annotation and the cursor are InteractionController's (it
-    // runs first on every mousemove) - resetting them here would wipe out
-    // the hover of whatever other annotation is under the pointer.
-    this.store.setState({ hoveredHandle: -1 });
+    this.clearHandleHover();
   }
 
   onDrag(evt: MouseEvent) {
@@ -557,22 +545,10 @@ export class TextHandler extends Handler<Text | Comment, Handle> {
     } as Partial<Text | Box>);
   }
 
-  // Capture phase on the window: the textarea stops its mouse events'
-  // propagation.
-  private onWindowMouseDown = (evt: MouseEvent) => {
-    // composedPath()[0]: the real target, even inside a shadow root.
-    const target = evt.composedPath()[0];
-    this.pressStartedInEditor =
-      this.textEditor !== null &&
-      target instanceof Node &&
-      this.textEditor.contains(target);
-  };
-
   protected onClick = (evt: MouseEvent) => {
-    if (this.pressStartedInEditor) {
-      this.pressStartedInEditor = false;
-      return;
-    }
+    // Selecting the editor's text and releasing outside the annotation:
+    // not a click outside.
+    if (this.interaction.isEditorPressClick(evt)) return;
     // A click on a URL inside the content should open the link, not select or
     // edit the annotation. Let native anchor navigation proceed untouched.
     if (isAnnotationLinkTarget(evt.target)) return;
@@ -773,21 +749,6 @@ export class TextHandler extends Handler<Text | Comment, Handle> {
       this.justActivated = true;
     }
     super.setAnnotation(annotation);
-    this.pressStartedInEditor = false;
-    const win = getBrowserWindow();
-    if (win) {
-      win.removeEventListener(
-        "mousedown",
-        this.onWindowMouseDown as EventListener,
-        true
-      );
-      if (annotation)
-        win.addEventListener(
-          "mousedown",
-          this.onWindowMouseDown as EventListener,
-          true
-        );
-    }
     // if it's a collapsed comment, expand it
     if (
       annotation &&

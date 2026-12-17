@@ -54,6 +54,9 @@ export class InteractionController extends EventTarget {
   private pointerInside = false;
   private unsubscribeDragging: () => void;
   private destroyed = false;
+  // Whether the latest press started in an annotation's text editor - see
+  // isEditorPressClick.
+  private pressInEditor = false;
 
   // A locked annotation never attaches a Handler, so Handler.disablePanning() never runs either - handled here instead.
   private savedPan?: boolean;
@@ -122,6 +125,12 @@ export class InteractionController extends EventTarget {
       // the selected annotation could start a drag with no button down.
       window.addEventListener("mouseup", this.onWindowMouseUp, {
         passive: true
+      });
+      // Capture phase: the editor's textarea stops its mouse events'
+      // propagation.
+      window.addEventListener("mousedown", this.onWindowMouseDown, {
+        passive: true,
+        capture: true
       });
     }
 
@@ -293,6 +302,26 @@ export class InteractionController extends EventTarget {
     if (!this.store.getState().isDragging) this.clearHover();
   };
 
+  // Every press on the page, so a press outside resets it too.
+  private onWindowMouseDown = (evt: MouseEvent) => {
+    // composedPath()[0]: the real target, even inside a shadow root.
+    const target = evt.composedPath()[0];
+    this.pressInEditor =
+      target instanceof HTMLTextAreaElement &&
+      !!this.ogma.getContainer()?.contains(target);
+  };
+
+  /**
+   * Whether the click `evt` ends a press that started in an annotation's
+   * text editor: selecting its text and releasing elsewhere still makes the
+   * browser fire `click` (on the common ancestor of the press and release
+   * targets), which isn't a click on what it's released over. Not for
+   * keyboard-activated clicks (`detail` 0), which have no press.
+   */
+  public isEditorPressClick(evt: MouseEvent): boolean {
+    return this.pressInEditor && evt.detail > 0;
+  }
+
   private onWindowMouseUp = () => {
     // A release inside the container has already gone through onMouseUp.
     // One outside ends the press the same way, but isn't a click.
@@ -355,7 +384,7 @@ export class InteractionController extends EventTarget {
     // A press in the editor's textarea selects text: once the pointer left
     // the textarea, Handler.handleMouseMove would find the annotation at
     // this press point and start dragging it.
-    if (evt.target instanceof HTMLTextAreaElement) return;
+    if (this.pressInEditor) return;
 
     const screenPoint = clientToContainerPosition(
       evt,
@@ -568,6 +597,7 @@ export class InteractionController extends EventTarget {
       container.removeEventListener("wheel", this.onWheel, true);
       container.removeEventListener("mouseleave", this.onMouseLeave);
       window.removeEventListener("mouseup", this.onWindowMouseUp);
+      window.removeEventListener("mousedown", this.onWindowMouseDown, true);
     }
     this.ogma.events.off(this.onNativeDragStart);
     this.ogma.events.off(this.onNativeDragEnd);
