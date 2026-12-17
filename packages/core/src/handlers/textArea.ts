@@ -475,6 +475,11 @@ export class TextArea {
     this.layer.setSize(this.getSize());
   };
 
+  /** Whether `node` is the editor's textarea or inside it. */
+  public contains(node: Node | null): boolean {
+    return node !== null && this.textarea.contains(node);
+  }
+
   destroy() {
     this.store.getState().commitLiveUpdates(new Set([this.annotation]));
     this.unsubscribe();

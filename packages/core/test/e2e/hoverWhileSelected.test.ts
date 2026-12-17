@@ -288,6 +288,32 @@ describe("Hovering while an annotation is selected", () => {
     expect(await geometryOf(point.selectedId)).toBe(before);
   }, 10000);
 
+  it("keeps editing a text when selecting its content runs out of the annotation", async () => {
+    const point = await addScene("text");
+    // Already selected: a click starts editing.
+    await session.page.mouse.click(point.selected.x, point.selected.y);
+    await session.page.waitForSelector("textarea");
+
+    // Select text by dragging from inside the textarea out past the
+    // annotation, then release: the click lands on a common ancestor,
+    // outside the annotation, but isn't a click outside.
+    await session.page.mouse.move(point.selected.x, point.selected.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(point.selected.x + 10, point.selected.y);
+    await session.page.mouse.move(point.selected.x + 150, point.selected.y, {
+      steps: 5
+    });
+    await session.page.mouse.up();
+    await nextFrame();
+
+    expect(await session.page.$("textarea")).not.toBeNull();
+
+    // A real click outside still closes the editor.
+    await session.page.mouse.click(point.selected.x, point.selected.y + 150);
+    await nextFrame();
+    expect(await session.page.$("textarea")).toBeNull();
+  }, 10000);
+
   it("doesn't hover a selected annotation's clipped part with a button held outside the graph", async () => {
     // A selected text running past the graph's bottom edge.
     const { empty, clipped, id } = await session.page.evaluate(() => {
