@@ -50,46 +50,62 @@ export abstract class Handler<
 
     const state = this.store.getState();
 
-    // This listens on the window, so it also sees moves outside the graph.
-    // There the annotation can't be hovered (InteractionController clears
-    // the hover on mouseleave); only a drag in progress, or a press that
-    // may still start one below, keeps following.
-    if (!this.dragging && !state.mousePressed && this.isOutsideContainer(evt)) {
-      this.clearHandleHover();
-      return;
-    }
-
-    // Check if mouse was pressed before handler became active
-    if (!this.dragging && state.mousePressed && state.mousePressPoint) {
+    // Check if mouse was pressed before handler became active. Once per
+    // press if this handler turns the drag down: retrying on every move
+    // would flip the hover, cursor and panning back and forth.
+    if (
+      !this.dragging &&
+      state.mousePressed &&
+      state.mousePressPoint &&
+      state.mousePressPoint !== this.rejectedPress
+    ) {
       // We missed the mousedown event - simulate it if the press was on a
       // handle. Hit-test where the button went down, not where the pointer
       // is now: a quick first move can already be off a small handle like
       // an arrow's end. Not the handle cached from the last move either: it
       // can be stale if the view panned under a still pointer, or if the
       // press switched this shared handler to another annotation.
+      const cursor = this.getCursor();
       this.detectHandle(
         this.pressPosition(state.mousePressPoint),
         this.ogma.view.getZoom()
       );
       if (this.hoveredHandle) {
         this.dragStartPoint = state.mousePressPoint;
-        // A handler can turn the drag down (a locked connector tip): then
-        // there's no drag to announce, and no dragend would ever follow.
-        if (!this.onDragStart(evt)) return;
-        this.dispatchEvent(
-          new CustomEvent(EVT_DRAG_START, {
-            detail: {
-              id: this.annotation,
-              position: {
-                x: evt.clientX,
-                y: evt.clientY
+        if (this.onDragStart(evt)) {
+          this.dispatchEvent(
+            new CustomEvent(EVT_DRAG_START, {
+              detail: {
+                id: this.annotation,
+                position: {
+                  x: evt.clientX,
+                  y: evt.clientY
+                }
               }
-            }
-          })
-        );
-        this.disablePanning();
-        return;
+            })
+          );
+          this.disablePanning();
+          return;
+        }
+        // Turned down (a locked connector tip): no drag to announce, and no
+        // dragend would ever follow. Put back the hover and cursor that
+        // InteractionController set for this move, which the hit test
+        // above replaced with the press point's.
+        this.rejectedPress = state.mousePressPoint;
+        this.clearHandleHover();
+        if (this.store.getState().hoveredFeature !== state.hoveredFeature)
+          this.store.getState().setHoveredFeature(state.hoveredFeature);
+        this.setCursor(cursor);
       }
+    }
+
+    // This listens on the window, so it also sees moves outside the graph.
+    // There the annotation can't be hovered (InteractionController clears
+    // the hover on mouseleave), even with a button held: only a drag in
+    // progress, or one starting from the press above, keeps following.
+    if (!this.dragging && this.isOutsideContainer(evt)) {
+      this.clearHandleHover();
+      return;
     }
 
     if (!this.dragging) this.detectHandle(evt, this.ogma.view.getZoom());
@@ -127,6 +143,9 @@ export abstract class Handler<
   // when the graph is inside a shadow root, where a window listener only
   // sees the shadow host as the target.
   private lastMoveInside: Event | null = null;
+  // The press (InteractionController records a new point object for each)
+  // whose drag this handler turned down - see handleMouseMove.
+  private rejectedPress: Point | null = null;
   private markMoveInside = (evt: Event) => {
     this.lastMoveInside = evt;
   };
@@ -315,6 +334,12 @@ export abstract class Handler<
       return { ...annotation, ...liveUpdates } as T;
     }
     return annotation as T | undefined;
+  }
+
+  private getCursor(): Cursor {
+    const container = this.ogma.getContainer()?.firstChild;
+    return ((container as HTMLElement | null)?.style.cursor ||
+      cursors.default) as Cursor;
   }
 
   protected setCursor(cursor: Cursor) {

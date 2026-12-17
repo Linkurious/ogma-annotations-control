@@ -70,6 +70,37 @@ describe("Locked and hidden annotations", () => {
     ).toBe(true);
   }, 10000);
 
+  it("restores panning and node dragging after a press on a locked annotation released outside the graph", async () => {
+    const { screen, below } = await session.page.evaluate(async () => {
+      createOgma({});
+      await ogma.view.locateGraph();
+      const box = createBox(-100, -100, 100, 60);
+      const editor = new Control(ogma, {
+        isEditable: (a) => a.id !== box.id
+      });
+      window.editor = editor;
+      editor.add(box);
+      const rect = ogma.getContainer()!.getBoundingClientRect();
+      return {
+        screen: screenToPage({ x: -50, y: -70 }),
+        below: { x: rect.left + rect.width / 2, y: rect.bottom + 20 }
+      };
+    });
+
+    // Pressing the locked box turns panning off for the gesture; the
+    // release, outside the graph, must turn it back on.
+    await session.page.mouse.move(screen.x, screen.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(below.x, below.y, { steps: 5 });
+    await session.page.mouse.up();
+
+    const interactions = await session.page.evaluate(() => {
+      const opts = ogma.getOptions().interactions;
+      return { pan: opts?.pan?.enabled, drag: opts?.drag?.enabled };
+    });
+    expect(interactions).toEqual({ pan: true, drag: true });
+  }, 10000);
+
   it("a hidden annotation is undrawn and unclickable, but stays in the data API and out of an SVG export", async () => {
     const { hiddenId, otherId, hiddenScreen } = await session.page.evaluate(
       async () => {

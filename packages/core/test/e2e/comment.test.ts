@@ -351,15 +351,14 @@ describe("Comments", () => {
     await drawComment(session, pos, "note");
 
     // Detaching is off by default, so the tip stays locked to the node.
-    const { endScreen, before } = await session.page.evaluate(() => {
+    const { endScreen } = await session.page.evaluate(() => {
       const arrow = editor
         .getAnnotations()
         .features.find((f) => f.properties.type === "arrow") as any;
       const end = arrow.geometry.coordinates[1];
       editor.select(arrow.id);
       return {
-        endScreen: screenToPage({ x: end[0], y: end[1] }),
-        before: JSON.stringify(arrow.geometry.coordinates)
+        endScreen: screenToPage({ x: end[0], y: end[1] })
       };
     });
     await session.page.waitForTimeout(150);
@@ -368,7 +367,22 @@ describe("Comments", () => {
     await session.page.mouse.move(endScreen.x, endScreen.y);
     await session.page.mouse.down();
     await session.page.mouse.move(endScreen.x + 20, endScreen.y + 20);
-    await session.page.mouse.move(endScreen.x + 40, endScreen.y + 40);
+    // The drag was turned down on that first move: the next ones must not
+    // try (and turn it down, resetting the graph's options) again.
+    await session.page.evaluate(() => {
+      const w = window as unknown as { setOptionsCalls: number };
+      w.setOptionsCalls = 0;
+      const setOptions = ogma.setOptions.bind(ogma);
+      ogma.setOptions = ((options: Parameters<typeof setOptions>[0]) => {
+        w.setOptionsCalls++;
+        return setOptions(options);
+      }) as typeof ogma.setOptions;
+    });
+    for (let i = 3; i <= 6; i++)
+      await session.page.mouse.move(endScreen.x + 20 * i, endScreen.y + 20);
+    const setOptionsCalls = await session.page.evaluate(
+      () => (window as unknown as { setOptionsCalls: number }).setOptionsCalls
+    );
     await session.page.mouse.up();
 
     const after = await session.page.evaluate(() => {
@@ -381,11 +395,13 @@ describe("Comments", () => {
             store: { getState: () => { isDragging: boolean } };
           }
         ).store.getState().isDragging,
-        coordinates: JSON.stringify(arrow.geometry.coordinates)
+        endLink: arrow.properties.link?.end?.type ?? null
       };
     });
     expect(after.isDragging).toBe(false);
-    expect(after.coordinates).toBe(before);
+    // Still on its node (which Ogma may have dragged, tip and all).
+    expect(after.endLink).toBe("node");
+    expect(setOptionsCalls).toBe(0);
   }, 10000);
 
   it("should detach the arrow's node end when dragged away by hand", async () => {

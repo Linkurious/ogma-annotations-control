@@ -267,6 +267,61 @@ describe("Hovering while an annotation is selected", () => {
     expect(await geometryOf(point.selectedId)).toBe(before);
   }, 10000);
 
+  it("doesn't drag a text when selecting its content runs out of the editor", async () => {
+    const point = await addScene("text");
+    // Already selected: a click starts editing.
+    await session.page.mouse.click(point.selected.x, point.selected.y);
+    await session.page.waitForSelector("textarea");
+    const before = await geometryOf(point.selectedId);
+
+    // Select text by dragging from inside the textarea out past the
+    // annotation, then release.
+    await session.page.mouse.move(point.selected.x, point.selected.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(point.selected.x + 10, point.selected.y);
+    await session.page.mouse.move(point.selected.x + 150, point.selected.y, {
+      steps: 5
+    });
+    await session.page.mouse.up();
+
+    expect((await storeState()).isDragging).toBe(false);
+    expect(await geometryOf(point.selectedId)).toBe(before);
+  }, 10000);
+
+  it("doesn't hover a selected annotation's clipped part with a button held outside the graph", async () => {
+    // A selected text running past the graph's bottom edge.
+    const { empty, clipped, id } = await session.page.evaluate(() => {
+      const rect = ogma.getContainer()!.getBoundingClientRect();
+      const bottom = ogma.view.screenToGraphCoordinates({
+        x: rect.width / 2,
+        y: rect.height
+      });
+      const text = createText(bottom.x - 60, bottom.y - 40, 120, 80, "edge");
+      editor.add(text);
+      editor.select(text.id);
+      // Or the press on blank canvas pans the text away.
+      ogma.setOptions({ interactions: { pan: { enabled: false } } });
+      return {
+        empty: { x: rect.left + 40, y: rect.bottom - 40 },
+        clipped: { x: rect.left + rect.width / 2, y: rect.bottom + 20 },
+        id: text.id
+      };
+    });
+
+    // Press on blank canvas, then move out of the graph over where the
+    // text's clipped part would be.
+    await session.page.mouse.move(empty.x, empty.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(clipped.x, clipped.y, { steps: 10 });
+    await session.page.mouse.move(clipped.x + 10, clipped.y, { steps: 2 });
+    await nextFrame();
+
+    const hover = await hoverState();
+    expect(hover.hovered).toBeNull();
+    expect(hover.withHoverClass).not.toContain(String(id));
+    await session.page.mouse.up();
+  }, 10000);
+
   it("starts a drag whose first move already leaves the graph", async () => {
     // A selected text running past the graph's bottom edge, grabbed just
     // inside the edge and moved straight out: the first move (outside)

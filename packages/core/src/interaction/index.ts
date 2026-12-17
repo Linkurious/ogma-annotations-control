@@ -294,10 +294,29 @@ export class InteractionController extends EventTarget {
   };
 
   private onWindowMouseUp = () => {
+    // A release inside the container has already gone through onMouseUp.
+    // One outside ends the press the same way, but isn't a click.
+    this.mouseDownState = null;
+    this.endPress();
+  };
+
+  // Clears the press state and restores the panning/dragging a press on a
+  // locked annotation turned off (see onMouseDown).
+  private endPress() {
     if (this.store.getState().mousePressed) {
       this.store.setState({ mousePressed: false, mousePressPoint: null });
     }
-  };
+    if (this.savedPan !== undefined) {
+      this.ogma.setOptions({
+        interactions: {
+          pan: { enabled: this.savedPan },
+          drag: { enabled: this.savedDrag }
+        }
+      });
+      this.savedPan = undefined;
+      this.savedDrag = undefined;
+    }
+  }
 
   private clearHoverIfOutside = () => {
     // Queued before destroy() but run after it: leave the cursor alone, it
@@ -333,6 +352,10 @@ export class InteractionController extends EventTarget {
   private onMouseDownArm = (evt: MouseEvent) => {
     if (Date.now() < this.suppressClickUntil) return;
     if (isAnnotationLinkTarget(evt.target)) return;
+    // A press in the editor's textarea selects text: once the pointer left
+    // the textarea, Handler.handleMouseMove would find the annotation at
+    // this press point and start dragging it.
+    if (evt.target instanceof HTMLTextAreaElement) return;
 
     const screenPoint = clientToContainerPosition(
       evt,
@@ -412,23 +435,7 @@ export class InteractionController extends EventTarget {
 
   private onMouseUp = (evt: MouseEvent) => {
     const state = this.store.getState();
-
-    // Clear global mouse press state
-    this.store.setState({
-      mousePressed: false,
-      mousePressPoint: null
-    });
-
-    if (this.savedPan !== undefined) {
-      this.ogma.setOptions({
-        interactions: {
-          pan: { enabled: this.savedPan },
-          drag: { enabled: this.savedDrag }
-        }
-      });
-      this.savedPan = undefined;
-      this.savedDrag = undefined;
-    }
+    this.endPress();
 
     // Releasing over a content link: don't select or emit a click. Native
     // anchor navigation handles it. (mouseDownState was already cleared in
