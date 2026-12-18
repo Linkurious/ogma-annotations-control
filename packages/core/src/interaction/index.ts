@@ -125,11 +125,8 @@ export class InteractionController extends EventTarget {
       // the selected annotation could start a drag with no button down.
       // (The same window as the handlers' own listeners.)
       const win = getBrowserWindow();
-      // Capture phase, so host UI under the pointer that stops the
-      // release's propagation can't leave the press "pressed".
       win?.addEventListener("mouseup", this.onWindowMouseUp as EventListener, {
-        passive: true,
-        capture: true
+        passive: true
       });
       // Capture phase: the editor's textarea stops its mouse events'
       // propagation.
@@ -333,12 +330,9 @@ export class InteractionController extends EventTarget {
     return this.pressInEditor && evt.detail > 0;
   }
 
-  private onWindowMouseUp = (evt: MouseEvent) => {
-    // A release inside the container is onMouseUp's (it runs after this
-    // capture listener, and needs the press to tell a click). One outside
-    // ends the press the same way, but isn't a click.
-    const container = this.ogma.getContainer();
-    if (container && evt.composedPath().includes(container)) return;
+  private onWindowMouseUp = () => {
+    // A release inside the container has already gone through onMouseUp.
+    // One outside ends the press the same way, but isn't a click.
     this.mouseDownState = null;
     this.endPress();
   };
@@ -604,8 +598,7 @@ export class InteractionController extends EventTarget {
       const win = getBrowserWindow();
       win?.removeEventListener(
         "mouseup",
-        this.onWindowMouseUp as EventListener,
-        true
+        this.onWindowMouseUp as EventListener
       );
       win?.removeEventListener(
         "mousedown",

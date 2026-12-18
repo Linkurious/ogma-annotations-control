@@ -248,44 +248,6 @@ describe("Hovering while an annotation is selected", () => {
     expect(await geometryOf(point.selectedId)).toBe(before);
   }, 10000);
 
-  it("ends a drag released over host UI that stops the release", async () => {
-    const point = await addScene("box");
-    const { below, corner } = await session.page.evaluate(() => {
-      const rect = ogma.getContainer()!.getBoundingClientRect();
-      // Host UI below the graph that keeps its mouseups to itself.
-      const panel = document.createElement("div");
-      Object.assign(panel.style, {
-        position: "absolute",
-        left: `${rect.left}px`,
-        top: `${rect.bottom + 5}px`,
-        width: `${rect.width}px`,
-        height: "40px"
-      });
-      panel.addEventListener("mouseup", (evt) => evt.stopPropagation());
-      document.body.appendChild(panel);
-      return {
-        below: { x: rect.left + rect.width / 2, y: rect.bottom + 20 },
-        corner: screenToPage({ x: -220, y: -40 })
-      };
-    });
-
-    // Drag the selected box out of the graph and release over the panel.
-    await session.page.mouse.move(point.selected.x, point.selected.y);
-    await session.page.mouse.down();
-    await session.page.mouse.move(point.selected.x + 2, point.selected.y);
-    await session.page.mouse.move(below.x, below.y, { steps: 5 });
-    await session.page.mouse.up();
-    expect((await storeState()).isDragging).toBe(false);
-    const dropped = await geometryOf(point.selectedId);
-
-    // Then, with no button down, back over the graph: the box stays.
-    await session.page.mouse.move(corner.x, corner.y, { steps: 5 });
-    await session.page.mouse.move(corner.x - 30, corner.y - 30, { steps: 5 });
-
-    expect((await storeState()).isDragging).toBe(false);
-    expect(await geometryOf(point.selectedId)).toBe(dropped);
-  }, 10000);
-
   it("doesn't hover a selected text that a node is dragged across", async () => {
     const point = await addScene("text");
     const { node, over, past } = await session.page.evaluate(async () => {
@@ -330,42 +292,6 @@ describe("Hovering while an annotation is selected", () => {
     await session.page.mouse.move(corner.x, corner.y, { steps: 5 });
 
     expect((await hoverState()).handle).not.toBe(-1);
-  }, 10000);
-
-  it("ends a drag released over UI in the graph that stops the release", async () => {
-    const point = await addScene("box");
-    const { inside, corner } = await session.page.evaluate(() => {
-      // UI in the graph (like the editor's textarea) that keeps its
-      // mouseups to itself.
-      const panel = document.createElement("div");
-      Object.assign(panel.style, {
-        position: "absolute",
-        left: "0px",
-        bottom: "0px",
-        width: "100%",
-        height: "60px",
-        zIndex: "10"
-      });
-      panel.addEventListener("mouseup", (evt) => evt.stopPropagation());
-      ogma.getContainer()!.appendChild(panel);
-      const rect = ogma.getContainer()!.getBoundingClientRect();
-      return {
-        inside: { x: rect.left + rect.width / 2, y: rect.bottom - 30 },
-        corner: screenToPage({ x: -220, y: -40 })
-      };
-    });
-
-    await session.page.mouse.move(point.selected.x, point.selected.y);
-    await session.page.mouse.down();
-    await session.page.mouse.move(point.selected.x + 2, point.selected.y);
-    await session.page.mouse.move(inside.x, inside.y, { steps: 5 });
-    await session.page.mouse.up();
-    await session.page.waitForTimeout(50);
-    expect((await storeState()).isDragging).toBe(false);
-    const dropped = await geometryOf(point.selectedId);
-
-    await session.page.mouse.move(corner.x, corner.y, { steps: 5 });
-    expect(await geometryOf(point.selectedId)).toBe(dropped);
   }, 10000);
 
   it("doesn't grab a selected arrow that a dragged node pulls under the press", async () => {
@@ -451,36 +377,6 @@ describe("Hovering while an annotation is selected", () => {
     await session.page.mouse.up();
 
     expect(await geometryOf(point.selectedId)).toBe(before);
-  }, 10000);
-
-  it("keeps hover working after a drag is cut short by a selection change", async () => {
-    const point = await addScene("box");
-    await session.page.evaluate(() => {
-      const w = window as unknown as { dragEnds: unknown[] };
-      w.dragEnds = [];
-      editor.on("dragend", (evt) => w.dragEnds.push(evt.id));
-    });
-    const before = await geometryOf(point.selectedId);
-    await session.page.mouse.move(point.selected.x, point.selected.y);
-    await session.page.mouse.down();
-    await session.page.mouse.move(point.selected.x + 5, point.selected.y, {
-      steps: 2
-    });
-    // Code changes the selection mid-drag.
-    await session.page.evaluate(() => editor.unselect());
-    await session.page.mouse.up();
-    expect((await storeState()).isDragging).toBe(false);
-    // Cancelled, not finished: no dragend, and the box is where it was.
-    expect(
-      await session.page.evaluate(
-        () => (window as unknown as { dragEnds: unknown[] }).dragEnds
-      )
-    ).toEqual([]);
-    expect(await geometryOf(point.selectedId)).toBe(before);
-
-    await session.page.mouse.move(point.other.x, point.other.y, { steps: 5 });
-    await nextFrame();
-    expect((await hoverState()).hovered).toBe(point.id);
   }, 10000);
 
   it("doesn't resize a box from a handle the view has panned away from", async () => {

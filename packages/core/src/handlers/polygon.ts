@@ -33,10 +33,6 @@ const POLYGON_BODY_HANDLE = -2;
 export class PolygonHandler extends Handler<Polygon, Handle> {
   private links: Links;
   private isDrawingMode = false;
-
-  protected onDragCancel() {
-    this.isDrawingMode = false;
-  }
   private simplificationTolerance = 5; // Graph units
 
   constructor(ogma: Ogma, store: Store, links: Links) {

@@ -21,14 +21,6 @@ export class AnnotationEditor extends EventTarget {
   private ogma: Ogma;
   private snapping: Snapping;
   private store: Store;
-  private unsubscribeSelection: () => void;
-
-  private onMouseDownAnnotation = ((evt: CustomEvent<{ id: Id }>) => {
-    const id = evt.detail.id;
-    const feature = this.store.getState().features[id];
-    const handler = feature && this.handlers.get(feature.properties.type);
-    if (handler && !handler.isAnnotation(id)) this.editFeature(id);
-  }) as EventListener;
 
   constructor(
     ogma: Ogma,
@@ -94,12 +86,16 @@ export class AnnotationEditor extends EventTarget {
     // switching id: re-running this on a comment already tracked would
     // reset TextHandler's justActivated and break its double-click-to-edit
     // gate.
-    this.interaction.addEventListener(
-      EVT_MOUSEDOWN_ANNOTATION,
-      this.onMouseDownAnnotation
-    );
+    this.interaction.addEventListener(EVT_MOUSEDOWN_ANNOTATION, ((
+      evt: CustomEvent<{ id: Id }>
+    ) => {
+      const id = evt.detail.id;
+      const feature = this.store.getState().features[id];
+      const handler = feature && this.handlers.get(feature.properties.type);
+      if (handler && !handler.isAnnotation(id)) this.editFeature(id);
+    }) as EventListener);
 
-    this.unsubscribeSelection = this.store.subscribe(
+    this.store.subscribe(
       (state) => state.selectedFeatures,
       (current, previous) => {
         const selected = Array.from(current.keys()).filter(
@@ -172,14 +168,6 @@ export class AnnotationEditor extends EventTarget {
   }
 
   destroy() {
-    // No more attaching handlers on selection changes.
-    this.unsubscribeSelection();
-    this.interaction.removeEventListener(
-      EVT_MOUSEDOWN_ANNOTATION,
-      this.onMouseDownAnnotation
-    );
-    // Detach every handler: removes its window listeners, and cancels a
-    // drag in progress, giving the host back its panning and node dragging.
-    this.handlers.forEach((handler) => handler.stopEditing());
+    return;
   }
 }
