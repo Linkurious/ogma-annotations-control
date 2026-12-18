@@ -13,8 +13,11 @@ import {
   containerToClientPosition,
   getBrowserWindow
 } from "../utils/utils";
-import { suspendPanAndDrag } from "../utils/interactions";
+import { suspendNodeDetection, suspendPanAndDrag } from "../utils/interactions";
 import { isAnnotationLinkTarget } from "../utils/rendering";
+
+// Moves over a handle of some handler's annotation - see clearHandleHover.
+const handleHoverMoves = new WeakSet<object>();
 
 // Presses (InteractionController records a new point object for each) that
 // have started an annotation drag - see Handler.startDragFromPress.
@@ -32,7 +35,7 @@ export abstract class Handler<
   private releasePanAndDrag?: () => void;
   protected store: Store;
   protected draggingWasEnabled: boolean = true;
-  private savedDetectOption?: { nodes?: boolean; edges?: boolean };
+  private releaseNodeDetection?: () => void;
 
   constructor(ogma: Ogma, store: Store) {
     super();
@@ -61,8 +64,9 @@ export abstract class Handler<
     // Another drag owns the pointer (an Ogma node, or another annotation):
     // nothing to hover. InteractionController doesn't update the hover
     // during a drag either, so a hover set here would stay stuck.
+    // The store's hovered handle is the dragged one's.
     if (this.store.getState().isDragging) {
-      this.clearHandleHover();
+      this.hoveredHandle = undefined;
       return;
     }
 
@@ -70,8 +74,12 @@ export abstract class Handler<
     // There the annotation can't be hovered (InteractionController clears
     // the hover on mouseleave), even with a button held: only a drag in
     // progress, or one starting from the press above, keeps following.
-    if (this.isOutsideContainer(evt)) this.clearHandleHover();
-    else this.detectHandle(evt, this.ogma.view.getZoom());
+    if (this.isOutsideContainer(evt)) {
+      this.clearHandleHover(evt);
+      return;
+    }
+    this.detectHandle(evt, this.ogma.view.getZoom());
+    if (this.hoveredHandle) handleHoverMoves.add(evt);
   };
 
   /**
@@ -185,52 +193,27 @@ export abstract class Handler<
   }
 
   /**
-   * Drops this handler's own handle hover, when the pointer isn't over one
-   * of its handles. The hovered annotation and the cursor are
-   * InteractionController's (it runs first on every mousemove): resetting
-   * them here would wipe out the hover of whatever other annotation is
-   * under the pointer.
+   * Drops this handler's own handle hover, when the pointer (as of `evt`)
+   * isn't over one of its handles. The hovered annotation and the cursor
+   * are InteractionController's (it runs first on every mousemove):
+   * resetting them here would wipe out the hover of whatever other
+   * annotation is under the pointer. Nor is the store's hovered handle
+   * reset if another handler (several are attached when annotations of
+   * different types are selected) has a handle under this same move.
    */
-  protected clearHandleHover() {
+  protected clearHandleHover(evt?: ClientMouseEvent) {
     this.hoveredHandle = undefined;
+    if (evt && handleHoverMoves.has(evt)) return;
     if (this.store.getState().hoveredHandle !== NONE) {
       this.store.setState({ hoveredHandle: NONE });
     }
   }
 
+  // A single drag can call this twice (onDragStart, then its caller):
+  // suspend once, so one restorePanning ends it.
   protected disablePanning = () => {
-    // Once per drag (see the note on the second call below): panning and
-    // node dragging come back as the host had them, see suspendPanAndDrag.
     this.releasePanAndDrag ??= suspendPanAndDrag(this.ogma);
-    // While we're dragging one of our own handles, Ogma should not detect
-    // nodes/edges under the pointer at all - otherwise it keeps hovering
-    // them (cursor change, highlight style) even though the drag has
-    // nothing to do with them. options.detect.nodes/edges turns hit-testing
-    // for them off outright (ogma.getHoveredElement() returns null while
-    // it's off), which is cleaner than fighting the cursor/hover-style
-    // options individually and, unlike those, is actually readable back via
-    // getOptions() - so the host app's own detect config survives the drag
-    // untouched.
-    //
-    // A single drag calls this twice (once from the base onDragStart below,
-    // once more from startDragFromPress right after) - only snapshot on the first
-    // call, or the second call would save our own override as if it were
-    // the real options and "restore" to that instead.
-    //
-    // Take an explicit shallow copy rather than `?? {}` on its own: that
-    // still leaves `undefined` (no detect config at all) and `{}` (an
-    // explicitly empty one) indistinguishable, and restoring later by
-    // spreading our own nodes/edges:false *over* this copy - instead of
-    // trusting setOptions() to merge them into whatever detect config is
-    // live at the time - means every other detect flag (nodeTexts,
-    // nodeErrorMargin, ...) round-trips exactly regardless of how a given
-    // Ogma version merges nested option objects internally.
-    if (this.savedDetectOption === undefined) {
-      this.savedDetectOption = { ...this.ogma.getOptions().detect };
-    }
-    this.ogma.setOptions({
-      detect: { ...this.savedDetectOption, nodes: false, edges: false }
-    });
+    this.releaseNodeDetection ??= suspendNodeDetection(this.ogma);
   };
 
   // Only undoes what disablePanning did: called with no drag in progress
@@ -238,18 +221,33 @@ export abstract class Handler<
   protected restorePanning = () => {
     this.releasePanAndDrag?.();
     this.releasePanAndDrag = undefined;
-    if (this.savedDetectOption)
-      this.ogma.setOptions({ detect: this.savedDetectOption });
-    this.savedDetectOption = undefined;
+    this.releaseNodeDetection?.();
+    this.releaseNodeDetection = undefined;
   };
 
-  // Releases inside the graph are handleMouseUp's, in the bubble phase:
-  // after InteractionController.onMouseUp, which reads isDragging to tell a
-  // click from the end of a drag.
-  private handleMouseUpOutside = (evt: MouseEvent): void => {
+  // Capture phase on the window, so UI under the pointer that stops the
+  // release's propagation (host UI, the editor's textarea) can't leave the
+  // drag running. A release inside the graph is still handleMouseUp's, in
+  // the bubble phase: after InteractionController.onMouseUp, which reads
+  // isDragging to tell a click from the end of a drag. If its propagation
+  // was stopped, end the drag before the click that follows the release
+  // reaches anything (it would hit-test the annotation where it was before
+  // the drag), or right after the event if no click follows.
+  private handleMouseUpCapture = (evt: MouseEvent): void => {
+    if (!this.dragging) return;
     const container = this.ogma.getContainer();
-    if (container && evt.composedPath().includes(container)) return;
-    this.handleMouseUp(evt);
+    const win = getBrowserWindow();
+    if (!container || !win || !evt.composedPath().includes(container)) {
+      this.handleMouseUp(evt);
+      return;
+    }
+    const end = () => {
+      win.removeEventListener("click", end, true);
+      clearTimeout(timer);
+      if (this.dragging) this.handleMouseUp(evt);
+    };
+    win.addEventListener("click", end, true);
+    const timer = setTimeout(end);
   };
 
   handleMouseUp = (evt: MouseEvent): void => {
@@ -342,7 +340,7 @@ export abstract class Handler<
       win.removeEventListener("mousemove", this.handleMouseMove);
       container.removeEventListener("mousemove", this.markMoveInside, true);
       win.removeEventListener("mouseup", this.handleMouseUp);
-      win.removeEventListener("mouseup", this.handleMouseUpOutside, true);
+      win.removeEventListener("mouseup", this.handleMouseUpCapture, true);
       container.removeEventListener("mousedown", this.handleMouseDown, true);
       win.removeEventListener("click", this.onClick as EventListener);
     }
@@ -353,9 +351,7 @@ export abstract class Handler<
         win.addEventListener("mousemove", this.handleMouseMove);
         container.addEventListener("mousemove", this.markMoveInside, true);
         win.addEventListener("mouseup", this.handleMouseUp, false);
-        // Capture phase too, for releases outside the graph: host UI there
-        // may stop their propagation, and the drag would never end.
-        win.addEventListener("mouseup", this.handleMouseUpOutside, true);
+        win.addEventListener("mouseup", this.handleMouseUpCapture, true);
         container.addEventListener("mousedown", this.handleMouseDown, true);
         // Let annotation UI stop propagation before outside-click handling.
         win.addEventListener("click", this.onClick as EventListener);

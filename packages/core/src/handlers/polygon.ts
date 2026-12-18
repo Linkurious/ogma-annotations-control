@@ -63,6 +63,7 @@ export class PolygonHandler extends Handler<Polygon, Handle> {
       clientX: clientPos.x,
       clientY: clientPos.y
     } as MouseEvent);
+    this.claimPress();
     return this;
   }
 
@@ -124,7 +125,7 @@ export class PolygonHandler extends Handler<Polygon, Handle> {
         hoveredFeature: this.annotation
       });
     } else {
-      this.clearHandleHover();
+      this.clearHandleHover(evt);
     }
   }
 

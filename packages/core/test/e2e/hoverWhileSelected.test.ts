@@ -314,6 +314,60 @@ describe("Hovering while an annotation is selected", () => {
     expect(hover.withHoverClass).not.toContain(String(point.selectedId));
   }, 10000);
 
+  it("shows a selected text's corner handle while an arrow is selected too", async () => {
+    const corner = await session.page.evaluate(() => {
+      const text = createText(-220, -40, 120, 80, "selected");
+      const arrow = createArrow(100, 0, 200, 0);
+      editor.add(text);
+      editor.add(arrow);
+      // The arrow's handler attaches last, so it sees each move after the
+      // text's.
+      editor.select([text.id, arrow.id]);
+      return screenToPage({ x: -220, y: -40 });
+    });
+
+    await session.page.mouse.move(corner.x - 20, corner.y - 20);
+    await session.page.mouse.move(corner.x, corner.y, { steps: 5 });
+
+    expect((await hoverState()).handle).not.toBe(-1);
+  }, 10000);
+
+  it("ends a drag released over UI in the graph that stops the release", async () => {
+    const point = await addScene("box");
+    const { inside, corner } = await session.page.evaluate(() => {
+      // UI in the graph (like the editor's textarea) that keeps its
+      // mouseups to itself.
+      const panel = document.createElement("div");
+      Object.assign(panel.style, {
+        position: "absolute",
+        left: "0px",
+        bottom: "0px",
+        width: "100%",
+        height: "60px",
+        zIndex: "10"
+      });
+      panel.addEventListener("mouseup", (evt) => evt.stopPropagation());
+      ogma.getContainer()!.appendChild(panel);
+      const rect = ogma.getContainer()!.getBoundingClientRect();
+      return {
+        inside: { x: rect.left + rect.width / 2, y: rect.bottom - 30 },
+        corner: screenToPage({ x: -220, y: -40 })
+      };
+    });
+
+    await session.page.mouse.move(point.selected.x, point.selected.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(point.selected.x + 2, point.selected.y);
+    await session.page.mouse.move(inside.x, inside.y, { steps: 5 });
+    await session.page.mouse.up();
+    await session.page.waitForTimeout(50);
+    expect((await storeState()).isDragging).toBe(false);
+    const dropped = await geometryOf(point.selectedId);
+
+    await session.page.mouse.move(corner.x, corner.y, { steps: 5 });
+    expect(await geometryOf(point.selectedId)).toBe(dropped);
+  }, 10000);
+
   it("doesn't resize a box from a handle the view has panned away from", async () => {
     const point = await addScene("box");
     const corner = await session.page.evaluate(() =>

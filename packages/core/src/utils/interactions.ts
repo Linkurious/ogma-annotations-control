@@ -1,48 +1,77 @@
 import type { Ogma } from "@linkurious/ogma";
 
-type Suspension = { count: number; pan: boolean; drag: boolean };
-
-// One per Ogma instance, shared by everything that suspends its panning and
-// node dragging: InteractionController (a press on a locked annotation) and
-// every Handler (a drag of one of its handles) can overlap in one gesture,
-// and they end in no fixed order.
-const suspensions = new WeakMap<Ogma, Suspension>();
-
 /**
- * Turns off Ogma's panning and node dragging until the returned function is
- * called. Overlapping suspensions share one snapshot of the host's
- * settings, put back when the last one ends - so they end in any order, and
- * settings the host had turned off stay off. Calling the returned function
- * again does nothing.
+ * A setting several parts of the library turn off for a while, in gestures
+ * that can overlap and end in any order: InteractionController (a press on
+ * a locked annotation) and every Handler (a drag of one of its handles).
+ * The first suspension on an Ogma instance snapshots the host's setting and
+ * the last one to end puts it back, so a setting the host had turned off
+ * stays off, and none of them can "restore" another's override.
  */
-export function suspendPanAndDrag(ogma: Ogma): () => void {
-  let suspension = suspensions.get(ogma);
-  if (!suspension) {
+function sharedSuspension<Saved>(
+  save: (ogma: Ogma) => Saved,
+  suspend: (ogma: Ogma, saved: Saved) => void,
+  restore: (ogma: Ogma, saved: Saved) => void
+): (ogma: Ogma) => () => void {
+  const active = new WeakMap<Ogma, { count: number; saved: Saved }>();
+  return (ogma) => {
+    let suspension = active.get(ogma);
+    if (!suspension) {
+      suspension = { count: 0, saved: save(ogma) };
+      active.set(ogma, suspension);
+      suspend(ogma, suspension.saved);
+    }
+    suspension.count++;
+
+    const owned = suspension;
+    let released = false;
+    // Calling it again does nothing.
+    return () => {
+      if (released) return;
+      released = true;
+      if (--owned.count > 0) return;
+      active.delete(ogma);
+      restore(ogma, owned.saved);
+    };
+  };
+}
+
+/** Turns off Ogma's panning and node dragging until the returned function
+ * is called - see sharedSuspension. */
+export const suspendPanAndDrag = sharedSuspension(
+  (ogma) => {
     const interactions = ogma.getOptions().interactions;
-    suspension = {
-      count: 0,
+    return {
       pan: interactions?.pan?.enabled ?? true,
       drag: interactions?.drag?.enabled ?? true
     };
-    suspensions.set(ogma, suspension);
+  },
+  (ogma) =>
     ogma.setOptions({
       interactions: { pan: { enabled: false }, drag: { enabled: false } }
-    });
-  }
-  suspension.count++;
-
-  const owned = suspension;
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    if (--owned.count > 0) return;
-    suspensions.delete(ogma);
+    }),
+  (ogma, saved) =>
     ogma.setOptions({
       interactions: {
-        pan: { enabled: owned.pan },
-        drag: { enabled: owned.drag }
+        pan: { enabled: saved.pan },
+        drag: { enabled: saved.drag }
       }
-    });
-  };
-}
+    })
+);
+
+/**
+ * Turns off Ogma's node and edge detection until the returned function is
+ * called - see sharedSuspension. While one of our own handles is dragged,
+ * Ogma would otherwise keep hovering the nodes/edges under the pointer
+ * (cursor, highlight). `detect.nodes/edges` turns hit-testing off outright,
+ * and unlike the cursor/hover-style options it reads back through
+ * getOptions(). The snapshot is a shallow copy that's written back whole,
+ * so every other detect flag round-trips exactly, however a given Ogma
+ * version merges nested options.
+ */
+export const suspendNodeDetection = sharedSuspension(
+  (ogma) => ({ ...ogma.getOptions().detect }),
+  (ogma, saved) =>
+    ogma.setOptions({ detect: { ...saved, nodes: false, edges: false } }),
+  (ogma, saved) => ogma.setOptions({ detect: saved })
+);

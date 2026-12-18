@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Ogma } from "@linkurious/ogma";
-import { suspendPanAndDrag } from "../../src/utils/interactions";
+import {
+  suspendNodeDetection,
+  suspendPanAndDrag
+} from "../../src/utils/interactions";
 
 type Interactions = { pan: { enabled: boolean }; drag: { enabled: boolean } };
 
@@ -48,5 +51,29 @@ describe("suspendPanAndDrag", () => {
     expect(ogma.state()).toEqual({ pan: false, drag: false });
     second();
     expect(ogma.state()).toEqual({ pan: true, drag: true });
+  });
+
+  it("shares one detection snapshot between overlapping suspensions", () => {
+    const options = { detect: { nodes: true, edges: true, nodeTexts: false } };
+    const ogma = {
+      getOptions: () => options,
+      setOptions: ({ detect }: { detect: typeof options.detect }) => {
+        options.detect = { ...detect };
+      }
+    } as unknown as Ogma;
+    const first = suspendNodeDetection(ogma);
+    const second = suspendNodeDetection(ogma);
+    expect(options.detect).toEqual({
+      nodes: false,
+      edges: false,
+      nodeTexts: false
+    });
+    first();
+    second();
+    expect(options.detect).toEqual({
+      nodes: true,
+      edges: true,
+      nodeTexts: false
+    });
   });
 });

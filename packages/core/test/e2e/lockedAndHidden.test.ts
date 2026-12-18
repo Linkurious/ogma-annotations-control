@@ -126,6 +126,49 @@ describe("Locked and hidden annotations", () => {
     expect(interactions).toEqual({ pan: true, drag: true });
   }, 10000);
 
+  it("gives back panning, node dragging and detection when the control is destroyed during a drag", async () => {
+    const screen = await session.page.evaluate(async () => {
+      createOgma({});
+      await ogma.view.locateGraph();
+      const box = createBox(-100, -100, 100, 60);
+      const editor = new Control(ogma);
+      window.editor = editor;
+      editor.add(box);
+      editor.select(box.id);
+      return screenToPage({ x: -50, y: -70 });
+    });
+
+    await session.page.mouse.move(screen.x, screen.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(screen.x + 5, screen.y + 5, { steps: 2 });
+    const state = await session.page.evaluate(() => {
+      const store = (
+        editor as unknown as {
+          store: { getState: () => { isDragging: boolean } };
+        }
+      ).store;
+      const dragging = store.getState().isDragging;
+      editor.destroy();
+      const opts = ogma.getOptions();
+      return {
+        dragging,
+        after: store.getState().isDragging,
+        pan: opts.interactions?.pan?.enabled,
+        drag: opts.interactions?.drag?.enabled,
+        nodes: opts.detect?.nodes
+      };
+    });
+    await session.page.mouse.up();
+
+    expect(state).toEqual({
+      dragging: true,
+      after: false,
+      pan: true,
+      drag: true,
+      nodes: true
+    });
+  }, 10000);
+
   it("a hidden annotation is undrawn and unclickable, but stays in the data API and out of an SVG export", async () => {
     const { hiddenId, otherId, hiddenScreen } = await session.page.evaluate(
       async () => {
