@@ -368,6 +368,108 @@ describe("Hovering while an annotation is selected", () => {
     expect(await geometryOf(point.selectedId)).toBe(dropped);
   }, 10000);
 
+  it("doesn't grab a selected arrow that a dragged node pulls under the press", async () => {
+    const { press, arrowId } = await session.page.evaluate(async () => {
+      await ogma.addNodes([
+        { id: "a", attributes: { x: -200, y: 0, radius: 20 } },
+        { id: "n", attributes: { x: 0, y: 0, radius: 20 } }
+      ]);
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const arrow = createArrow(-200, 0, 0, 0);
+      editor.add(arrow);
+      editor.link(arrow.id, ogma.getNode("a")!, "start");
+      editor.link(arrow.id, ogma.getNode("n")!, "end");
+      // Detachable, or the arrow handler turns the drag down anyway.
+      editor.setOptions({ canDetach: () => true });
+      editor.select(arrow.id);
+      const w = window as unknown as { dragStarts: unknown[] };
+      w.dragStarts = [];
+      editor.on("dragstart", (evt) => w.dragStarts.push(evt.id));
+      // On node n, off the arrow's line.
+      return { press: screenToPage({ x: 0, y: 8 }), arrowId: arrow.id };
+    });
+
+    // Drag n so the arrow, following it, runs through the press point (n
+    // lags the pointer a little: it ends near (180, 14), and the arrow from
+    // (-200, 0) crosses x = 0 near y = 7), then on.
+    await session.page.mouse.move(press.x, press.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(press.x + 200, press.y + 15, { steps: 20 });
+    await session.page.mouse.move(press.x + 220, press.y + 15, { steps: 5 });
+    await session.page.mouse.up();
+
+    const link = await session.page.evaluate((id) => {
+      const arrow = editor.getAnnotation(id) as unknown as {
+        properties: {
+          link?: { start?: { id: unknown }; end?: { id: unknown } };
+        };
+      };
+      return {
+        start: arrow.properties.link?.start?.id ?? null,
+        end: arrow.properties.link?.end?.id ?? null
+      };
+    }, arrowId);
+    // Only the node was dragged. (At drag end, a moved arrow's ends would
+    // snap back onto the nodes, so its links alone don't tell.)
+    expect(
+      await session.page.evaluate(
+        () => (window as unknown as { dragStarts: unknown[] }).dragStarts
+      )
+    ).toEqual([]);
+    expect(link).toEqual({ start: "a", end: "n" });
+  }, 10000);
+
+  it("doesn't resize from a press on the library's UI over a handle", async () => {
+    const point = await addScene("box");
+    const corner = await session.page.evaluate(() => {
+      const corner = screenToPage({ x: -220, y: -40 });
+      const rect = ogma.getContainer()!.getBoundingClientRect();
+      // A toolbar over the box's corner, marked like the library's own.
+      const toolbar = document.createElement("div");
+      toolbar.setAttribute("data-ogma-annotations-ui", "");
+      Object.assign(toolbar.style, {
+        position: "absolute",
+        left: `${corner.x - rect.left - 20}px`,
+        top: `${corner.y - rect.top - 20}px`,
+        width: "40px",
+        height: "40px",
+        zIndex: "10"
+      });
+      ["click", "mousedown", "mousemove"].forEach((evt) =>
+        toolbar.addEventListener(evt, (e) => e.stopPropagation())
+      );
+      ogma.getContainer()!.appendChild(toolbar);
+      return corner;
+    });
+    const before = await geometryOf(point.selectedId);
+
+    // Press the toolbar, slide off it onto the graph.
+    await session.page.mouse.move(corner.x, corner.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(corner.x - 40, corner.y - 40, { steps: 5 });
+    await session.page.mouse.move(corner.x - 60, corner.y - 60, { steps: 5 });
+    await session.page.mouse.up();
+
+    expect(await geometryOf(point.selectedId)).toBe(before);
+  }, 10000);
+
+  it("keeps hover working after a drag is cut short by a selection change", async () => {
+    const point = await addScene("box");
+    await session.page.mouse.move(point.selected.x, point.selected.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(point.selected.x + 5, point.selected.y, {
+      steps: 2
+    });
+    // Code changes the selection mid-drag.
+    await session.page.evaluate(() => editor.unselect());
+    await session.page.mouse.up();
+    expect((await storeState()).isDragging).toBe(false);
+
+    await session.page.mouse.move(point.other.x, point.other.y, { steps: 5 });
+    await nextFrame();
+    expect((await hoverState()).hovered).toBe(point.id);
+  }, 10000);
+
   it("doesn't resize a box from a handle the view has panned away from", async () => {
     const point = await addScene("box");
     const corner = await session.page.evaluate(() =>

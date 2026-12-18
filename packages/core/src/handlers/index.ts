@@ -178,14 +178,8 @@ export class AnnotationEditor extends EventTarget {
       EVT_MOUSEDOWN_ANNOTATION,
       this.onMouseDownAnnotation
     );
-    // Detach every handler: removes its window listeners, and ends a drag
-    // in progress, giving the host back its panning and node dragging. A
-    // drag cut short this way never ends: drop its uncommitted changes.
-    const wasDragging = this.store.getState().isDragging;
+    // Detach every handler: removes its window listeners, and cancels a
+    // drag in progress, giving the host back its panning and node dragging.
     this.handlers.forEach((handler) => handler.stopEditing());
-    if (wasDragging) {
-      this.store.getState().cancelLiveUpdates();
-      this.store.setState({ isDragging: false });
-    }
   }
 }

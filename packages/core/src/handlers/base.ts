@@ -98,6 +98,9 @@ export abstract class Handler<
     if (
       !state.mousePressed ||
       !press ||
+      // Another drag (an Ogma node, or another annotation) owns this press:
+      // an annotation moving under its point mustn't be grabbed mid-way.
+      state.isDragging ||
       press === this.rejectedPress ||
       draggedPresses.has(press)
     )
@@ -345,6 +348,11 @@ export abstract class Handler<
       win.removeEventListener("click", this.onClick as EventListener);
     }
 
+    // Detached, or switched to another annotation, in the middle of a drag
+    // (undo, a remote update, code changing the selection): cancel it, or
+    // the store would stay in drag mode and no hover would work anymore.
+    if (this.dragging && this.annotation !== null) this.cancelDrag();
+
     this.annotation = annotation ? annotation.id : null;
     if (this.annotation !== null) {
       if (container && win) {
@@ -360,6 +368,18 @@ export abstract class Handler<
       this.clearDragState();
       this.setCursor(cursors.default);
     }
+  }
+
+  /** Ends the drag in progress without applying it, and says so. */
+  private cancelDrag() {
+    const id = this.annotation;
+    this.store.getState().cancelLiveUpdates();
+    this.clearDragState();
+    this.dispatchEvent(
+      new CustomEvent(EVT_DRAG_END, {
+        detail: { id, position: { x: 0, y: 0 } }
+      })
+    );
   }
 
   /** Is `id` the annotation this handler is currently tracking? */

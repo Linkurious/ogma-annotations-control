@@ -19,7 +19,7 @@ import {
 import { detectPolygon } from "../types/features/Polygon";
 import { suspendPanAndDrag } from "../utils/interactions";
 import { clientToContainerPosition, getBrowserWindow } from "../utils/utils";
-import { isAnnotationLinkTarget } from "../utils/rendering";
+import { isAnnotationLinkTarget, isUIEvent } from "../utils/rendering";
 
 // AnnotationEditor-only signal - not in constants.ts, which is wildcard
 // re-exported from the package root and so would otherwise leak this.
@@ -391,6 +391,10 @@ export class InteractionController extends EventTarget {
     // the textarea, Handler.handleMouseMove would find the annotation at
     // this press point and start dragging it.
     if (this.pressInEditor) return;
+    // Nor one on the library's own UI over the graph (a toolbar, the style
+    // panel): sliding off it with the button held would drag whatever
+    // handle is under the press.
+    if (isUIEvent(evt)) return;
 
     const screenPoint = clientToContainerPosition(
       evt,
