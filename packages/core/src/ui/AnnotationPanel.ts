@@ -1,3 +1,4 @@
+import { markUIRoot } from "../utils/rendering";
 import { createRgbaColorPicker, type RgbaColorPicker } from "./colorPicker";
 import { Control } from "../Control";
 import {
@@ -147,6 +148,9 @@ export class AnnotationPanel {
     ["click", "mousedown", "mousemove"].forEach((evt) =>
       this.panel.addEventListener(evt, (e) => e.stopPropagation())
     );
+    // Stopped only in the bubble phase: let the graph's capture-phase
+    // press handling tell this UI apart too.
+    markUIRoot(this.panel);
 
     this.documentClickHandler = (e: MouseEvent) => {
       if (

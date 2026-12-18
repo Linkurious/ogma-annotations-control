@@ -1,3 +1,4 @@
+import { markUIRoot } from "../../utils/rendering";
 import { Control } from "../../Control";
 import {
   DEFAULT_COMMENT_OFFSET_X,
@@ -171,6 +172,9 @@ export class AnnotationToolbar {
     ["click", "mousedown", "mousemove"].forEach((evt) =>
       this.root.addEventListener(evt, (e) => e.stopPropagation())
     );
+    // Stopped only in the bubble phase: let the graph's capture-phase
+    // press handling tell this UI apart too.
+    markUIRoot(this.root);
 
     const enabled = options.enabledTypes ?? ALL_DRAWING_TYPES;
     const styles = options.styles ?? {};

@@ -243,8 +243,7 @@ export class TextHandler extends Handler<Text | Comment, Handle> {
       return;
     }
 
-    this.store.setState({ hoveredHandle: -1, hoveredFeature: null });
-    this.setCursor(cursors.default);
+    this.clearHandleHover(evt);
   }
 
   onDrag(evt: MouseEvent) {
@@ -547,6 +546,9 @@ export class TextHandler extends Handler<Text | Comment, Handle> {
   }
 
   protected onClick = (evt: MouseEvent) => {
+    // Selecting the editor's text and releasing outside the annotation:
+    // not a click outside.
+    if (this.interaction.isEditorPressClick(evt)) return;
     // A click on a URL inside the content should open the link, not select or
     // edit the annotation. Let native anchor navigation proceed untouched.
     if (isAnnotationLinkTarget(evt.target)) return;
@@ -740,6 +742,7 @@ export class TextHandler extends Handler<Text | Comment, Handle> {
       clientX: clientPos.x,
       clientY: clientPos.y
     } as MouseEvent);
+    this.claimPress();
   }
 
   public setAnnotation(annotation: Text | Comment | null): void {

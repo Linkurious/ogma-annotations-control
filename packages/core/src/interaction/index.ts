@@ -1,6 +1,6 @@
 import { Ogma } from "@linkurious/ogma";
 import { Index } from "./spatialIndex";
-import { cursors, EVT_CLICK } from "../constants";
+import { cursors, EVT_CLICK, NONE } from "../constants";
 import { Store } from "../store";
 import {
   Annotation,
@@ -17,8 +17,9 @@ import {
   Text
 } from "../types";
 import { detectPolygon } from "../types/features/Polygon";
-import { clientToContainerPosition } from "../utils/utils";
-import { isAnnotationLinkTarget } from "../utils/rendering";
+import { suspendPanAndDrag } from "../utils/interactions";
+import { clientToContainerPosition, getBrowserWindow } from "../utils/utils";
+import { isAnnotationLinkTarget, isUIEvent } from "../utils/rendering";
 
 // AnnotationEditor-only signal - not in constants.ts, which is wildcard
 // re-exported from the package root and so would otherwise leak this.
@@ -49,9 +50,17 @@ export class InteractionController extends EventTarget {
 
   private readonly DRAG_THRESHOLD = 3; // pixels
 
+  // Whether the pointer is inside the container, as of its last
+  // mousemove/mouseleave - see onMouseLeave.
+  private pointerInside = false;
+  private unsubscribeDragging: () => void;
+  private destroyed = false;
+  // Whether the latest press started in an annotation's text editor - see
+  // isEditorPressClick.
+  private pressInEditor = false;
+
   // A locked annotation never attaches a Handler, so Handler.disablePanning() never runs either - handled here instead.
-  private savedPan?: boolean;
-  private savedDrag?: boolean;
+  private releasePanAndDrag?: () => void;
 
   constructor(
     private ogma: Ogma,
@@ -108,6 +117,27 @@ export class InteractionController extends EventTarget {
         passive: false,
         capture: true
       });
+      container.addEventListener("mouseleave", this.onMouseLeave, {
+        passive: true
+      });
+      // onMouseUp only hears releases inside the container: without this, a
+      // press released outside would stay "pressed", and a later move over
+      // the selected annotation could start a drag with no button down.
+      // (The same window as the handlers' own listeners.)
+      const win = getBrowserWindow();
+      win?.addEventListener("mouseup", this.onWindowMouseUp as EventListener, {
+        passive: true
+      });
+      // Capture phase: the editor's textarea stops its mouse events'
+      // propagation.
+      win?.addEventListener(
+        "mousedown",
+        this.onWindowMouseDown as EventListener,
+        {
+          passive: true,
+          capture: true
+        }
+      );
     }
 
     // Ogma's own node dragging doesn't go through this controller's
@@ -118,6 +148,18 @@ export class InteractionController extends EventTarget {
     // isDragging - turns off for the duration, same as an annotation drag.
     this.ogma.events.on("nodesDragStart", this.onNativeDragStart);
     this.ogma.events.on("nodesDragEnd", this.onNativeDragEnd);
+
+    // A drag that ends outside the graph left it during the drag, when
+    // onMouseLeave kept the hover - clear it once the drag has ended. In a
+    // microtask: isDragging goes false in the middle of the handler's own
+    // drag-end code (its commit), which may still set a cursor afterwards.
+    this.unsubscribeDragging = this.store.subscribe(
+      (state) => state.isDragging,
+      (isDragging) => {
+        if (isDragging) return;
+        queueMicrotask(this.clearHoverIfOutside);
+      }
+    );
   }
 
   private onNativeDragStart = () => {
@@ -220,6 +262,7 @@ export class InteractionController extends EventTarget {
   }
 
   private onMouseMove = (evt: MouseEvent) => {
+    this.pointerInside = true;
     const screenPoint = clientToContainerPosition(
       evt,
       this.ogma.getContainer()
@@ -255,6 +298,73 @@ export class InteractionController extends EventTarget {
     this.setCursor(newHoveredId === null ? cursors.default : cursors.pointer);
   };
 
+  // onMouseMove only sees moves inside the container, so the hover (and the
+  // pointer cursor) would otherwise stay on the last annotation under the
+  // pointer once it leaves the graph.
+  // A drag keeps its hover and cursor while it's outside, until it ends
+  // (see the isDragging subscription in the constructor).
+  private onMouseLeave = () => {
+    this.pointerInside = false;
+    if (!this.store.getState().isDragging) this.clearHover();
+  };
+
+  // Every press on the page, so a press outside resets it too.
+  private onWindowMouseDown = (evt: MouseEvent) => {
+    // composedPath()[0]: the real target, even inside a shadow root.
+    const target = evt.composedPath()[0];
+    // The editor's own textarea, not one a host app put in the graph.
+    this.pressInEditor =
+      target instanceof HTMLTextAreaElement &&
+      target.closest(".ogma-annotation-text-editor") !== null &&
+      !!this.ogma.getContainer()?.contains(target);
+  };
+
+  /**
+   * Whether the click `evt` ends a press that started in an annotation's
+   * text editor: selecting its text and releasing elsewhere still makes the
+   * browser fire `click` (on the common ancestor of the press and release
+   * targets), which isn't a click on what it's released over. Not for
+   * keyboard-activated clicks (`detail` 0), which have no press.
+   */
+  public isEditorPressClick(evt: MouseEvent): boolean {
+    return this.pressInEditor && evt.detail > 0;
+  }
+
+  private onWindowMouseUp = () => {
+    // A release inside the container has already gone through onMouseUp.
+    // One outside ends the press the same way, but isn't a click.
+    this.mouseDownState = null;
+    this.endPress();
+  };
+
+  // Clears the press state and restores the panning/dragging a press on a
+  // locked annotation turned off (see onMouseDown).
+  private endPress() {
+    if (this.store.getState().mousePressed) {
+      this.store.setState({ mousePressed: false, mousePressPoint: null });
+    }
+    this.releasePanAndDrag?.();
+    this.releasePanAndDrag = undefined;
+  }
+
+  private clearHoverIfOutside = () => {
+    // Queued before destroy() but run after it: leave the cursor alone, it
+    // may already belong to another controller on the same Ogma instance.
+    if (this.destroyed) return;
+    if (!this.pointerInside && !this.store.getState().isDragging) {
+      this.clearHover();
+    }
+  };
+
+  /** Clears the hovered annotation and handle, and resets the cursor. */
+  private clearHover() {
+    const state = this.store.getState();
+    if (state.hoveredFeature !== null) state.setHoveredFeature(null);
+    if (state.hoveredHandle !== NONE)
+      this.store.setState({ hoveredHandle: NONE });
+    this.setCursor(cursors.default);
+  }
+
   private onMouseClick = () => {
     // Most click handling is now in mousedown/mouseup
     // Keep this for compatibility, but suppress it during/after drags
@@ -271,6 +381,14 @@ export class InteractionController extends EventTarget {
   private onMouseDownArm = (evt: MouseEvent) => {
     if (Date.now() < this.suppressClickUntil) return;
     if (isAnnotationLinkTarget(evt.target)) return;
+    // A press in the editor's textarea selects text: once the pointer left
+    // the textarea, Handler.handleMouseMove would find the annotation at
+    // this press point and start dragging it.
+    if (this.pressInEditor) return;
+    // Nor one on the library's own UI over the graph (a toolbar, the style
+    // panel): sliding off it with the button held would drag whatever
+    // handle is under the press.
+    if (isUIEvent(evt)) return;
 
     const screenPoint = clientToContainerPosition(
       evt,
@@ -315,12 +433,7 @@ export class InteractionController extends EventTarget {
     };
 
     if (annotation && !state.options.isEditable(annotation)) {
-      const opts = this.ogma.getOptions().interactions;
-      this.savedPan = opts?.pan?.enabled ?? true;
-      this.savedDrag = opts?.drag?.enabled ?? true;
-      this.ogma.setOptions({
-        interactions: { pan: { enabled: false }, drag: { enabled: false } }
-      });
+      this.releasePanAndDrag ??= suspendPanAndDrag(this.ogma);
     }
 
     // A not-yet-selected annotation is selected immediately, so its handler
@@ -350,23 +463,7 @@ export class InteractionController extends EventTarget {
 
   private onMouseUp = (evt: MouseEvent) => {
     const state = this.store.getState();
-
-    // Clear global mouse press state
-    this.store.setState({
-      mousePressed: false,
-      mousePressPoint: null
-    });
-
-    if (this.savedPan !== undefined) {
-      this.ogma.setOptions({
-        interactions: {
-          pan: { enabled: this.savedPan },
-          drag: { enabled: this.savedDrag }
-        }
-      });
-      this.savedPan = undefined;
-      this.savedDrag = undefined;
-    }
+    this.endPress();
 
     // Releasing over a content link: don't select or emit a click. Native
     // anchor navigation handles it. (mouseDownState was already cleared in
@@ -497,8 +594,25 @@ export class InteractionController extends EventTarget {
       container.removeEventListener("mousedown", this.onMouseDown, false);
       container.removeEventListener("mouseup", this.onMouseUp, true);
       container.removeEventListener("wheel", this.onWheel, true);
+      container.removeEventListener("mouseleave", this.onMouseLeave);
+      const win = getBrowserWindow();
+      win?.removeEventListener(
+        "mouseup",
+        this.onWindowMouseUp as EventListener
+      );
+      win?.removeEventListener(
+        "mousedown",
+        this.onWindowMouseDown as EventListener,
+        true
+      );
     }
     this.ogma.events.off(this.onNativeDragStart);
     this.ogma.events.off(this.onNativeDragEnd);
+    this.unsubscribeDragging();
+    // Destroyed in the middle of a press: give the host back its panning
+    // and node dragging (see suspendPanAndDrag).
+    this.mouseDownState = null;
+    this.endPress();
+    this.destroyed = true;
   }
 }

@@ -1,3 +1,4 @@
+import { markUIRoot } from "../../utils/rendering";
 import type { Ogma, Overlay } from "@linkurious/ogma";
 import type { Control } from "../../Control";
 import { LAYERS } from "../../constants";
@@ -302,6 +303,9 @@ class ToolbarPill<A extends ToolbarAnnotation> {
     ["click", "mousedown", "mousemove"].forEach((evt) =>
       this.root.addEventListener(evt, (e) => e.stopPropagation())
     );
+    // Stopped only in the bubble phase: let the graph's capture-phase
+    // press handling tell this UI apart too.
+    markUIRoot(this.root);
 
     const ctx: ToolbarCellContext<A> = {
       getAnnotation: () => this.control.getAnnotation<A>(this.annotationId)!,
