@@ -13,6 +13,7 @@ import {
   containerToClientPosition,
   getBrowserWindow
 } from "../utils/utils";
+import { suspendPanAndDrag } from "../utils/interactions";
 import { isAnnotationLinkTarget } from "../utils/rendering";
 
 // Presses (InteractionController records a new point object for each) that
@@ -28,7 +29,7 @@ export abstract class Handler<
   protected dragging: boolean = false;
   protected dragStartPoint?: Point;
   protected hoveredHandle?: Handle;
-  protected ogmaPanningOption: boolean = false;
+  private releasePanAndDrag?: () => void;
   protected store: Store;
   protected draggingWasEnabled: boolean = true;
   private savedDetectOption?: { nodes?: boolean; edges?: boolean };
@@ -95,7 +96,6 @@ export abstract class Handler<
     this.detectHandle(this.pressPosition(press), this.ogma.view.getZoom());
     if (!this.hoveredHandle) return false;
 
-    this.dragStartPoint = press;
     if (!this.onDragStart(evt)) {
       // Turned down (a locked connector tip): no drag to announce, and no
       // dragend would ever follow. Put back the hover and cursor that
@@ -108,7 +108,10 @@ export abstract class Handler<
       this.setCursor(cursor);
       return false;
     }
-    draggedPresses.add(press);
+    // From the press, not this move (onDragStart sets it to the pointer):
+    // or the annotation would trail the pointer by this first move.
+    this.dragStartPoint = press;
+    this.claimPress();
     this.dispatchEvent(
       new CustomEvent(EVT_DRAG_START, {
         detail: {
@@ -165,6 +168,14 @@ export abstract class Handler<
     return evt !== this.lastMoveInside;
   }
 
+  /** Marks the current press as having started an annotation drag, so no
+   * other handler starts one from it too. For drags started on mousedown,
+   * outside startDragFromPress. */
+  protected claimPress() {
+    const press = this.store.getState().mousePressPoint;
+    if (press) draggedPresses.add(press);
+  }
+
   /**
    * Drops this handler's own handle hover, when the pointer isn't over one
    * of its handles. The hovered annotation and the cursor are
@@ -180,9 +191,9 @@ export abstract class Handler<
   }
 
   protected disablePanning = () => {
-    this.ogmaPanningOption = Boolean(
-      this.ogma.getOptions().interactions?.pan?.enabled
-    );
+    // Once per drag (see the note on the second call below): panning and
+    // node dragging come back as the host had them, see suspendPanAndDrag.
+    this.releasePanAndDrag ??= suspendPanAndDrag(this.ogma);
     // While we're dragging one of our own handles, Ogma should not detect
     // nodes/edges under the pointer at all - otherwise it keeps hovering
     // them (cursor change, highlight style) even though the drag has
@@ -194,8 +205,7 @@ export abstract class Handler<
     // untouched.
     //
     // A single drag calls this twice (once from the base onDragStart below,
-    // once more from the "missed mousedown" recovery in
-    // Handler.handleMouseMove right after) - only snapshot on the first
+    // once more from startDragFromPress right after) - only snapshot on the first
     // call, or the second call would save our own override as if it were
     // the real options and "restore" to that instead.
     //
@@ -211,16 +221,17 @@ export abstract class Handler<
       this.savedDetectOption = { ...this.ogma.getOptions().detect };
     }
     this.ogma.setOptions({
-      interactions: { pan: { enabled: false }, drag: { enabled: false } },
       detect: { ...this.savedDetectOption, nodes: false, edges: false }
     });
   };
 
+  // Only undoes what disablePanning did: called with no drag in progress
+  // (a rejected one, a detach), it leaves the host's settings alone.
   protected restorePanning = () => {
-    this.ogma.setOptions({
-      interactions: { pan: { enabled: true }, drag: { enabled: true } },
-      ...(this.savedDetectOption ? { detect: this.savedDetectOption } : {})
-    });
+    this.releasePanAndDrag?.();
+    this.releasePanAndDrag = undefined;
+    if (this.savedDetectOption)
+      this.ogma.setOptions({ detect: this.savedDetectOption });
     this.savedDetectOption = undefined;
   };
 

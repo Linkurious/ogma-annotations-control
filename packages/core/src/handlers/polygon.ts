@@ -155,7 +155,8 @@ export class PolygonHandler extends Handler<Polygon, Handle> {
     // start resizing
 
     this.dragStartPoint = this.clientToCanvas(evt);
-    this.onDragStart(evt);
+    if (!this.onDragStart(evt)) return;
+    this.claimPress();
     this.dispatchEvent(
       new CustomEvent(EVT_DRAG_START, {
         detail: {

@@ -17,7 +17,8 @@ import {
   Text
 } from "../types";
 import { detectPolygon } from "../types/features/Polygon";
-import { clientToContainerPosition } from "../utils/utils";
+import { suspendPanAndDrag } from "../utils/interactions";
+import { clientToContainerPosition, getBrowserWindow } from "../utils/utils";
 import { isAnnotationLinkTarget } from "../utils/rendering";
 
 // AnnotationEditor-only signal - not in constants.ts, which is wildcard
@@ -59,8 +60,7 @@ export class InteractionController extends EventTarget {
   private pressInEditor = false;
 
   // A locked annotation never attaches a Handler, so Handler.disablePanning() never runs either - handled here instead.
-  private savedPan?: boolean;
-  private savedDrag?: boolean;
+  private releasePanAndDrag?: () => void;
 
   constructor(
     private ogma: Ogma,
@@ -123,15 +123,21 @@ export class InteractionController extends EventTarget {
       // onMouseUp only hears releases inside the container: without this, a
       // press released outside would stay "pressed", and a later move over
       // the selected annotation could start a drag with no button down.
-      window.addEventListener("mouseup", this.onWindowMouseUp, {
+      // (The same window as the handlers' own listeners.)
+      const win = getBrowserWindow();
+      win?.addEventListener("mouseup", this.onWindowMouseUp as EventListener, {
         passive: true
       });
       // Capture phase: the editor's textarea stops its mouse events'
       // propagation.
-      window.addEventListener("mousedown", this.onWindowMouseDown, {
-        passive: true,
-        capture: true
-      });
+      win?.addEventListener(
+        "mousedown",
+        this.onWindowMouseDown as EventListener,
+        {
+          passive: true,
+          capture: true
+        }
+      );
     }
 
     // Ogma's own node dragging doesn't go through this controller's
@@ -306,8 +312,10 @@ export class InteractionController extends EventTarget {
   private onWindowMouseDown = (evt: MouseEvent) => {
     // composedPath()[0]: the real target, even inside a shadow root.
     const target = evt.composedPath()[0];
+    // The editor's own textarea, not one a host app put in the graph.
     this.pressInEditor =
       target instanceof HTMLTextAreaElement &&
+      target.closest(".ogma-annotation-text-editor") !== null &&
       !!this.ogma.getContainer()?.contains(target);
   };
 
@@ -335,16 +343,8 @@ export class InteractionController extends EventTarget {
     if (this.store.getState().mousePressed) {
       this.store.setState({ mousePressed: false, mousePressPoint: null });
     }
-    if (this.savedPan !== undefined) {
-      this.ogma.setOptions({
-        interactions: {
-          pan: { enabled: this.savedPan },
-          drag: { enabled: this.savedDrag }
-        }
-      });
-      this.savedPan = undefined;
-      this.savedDrag = undefined;
-    }
+    this.releasePanAndDrag?.();
+    this.releasePanAndDrag = undefined;
   }
 
   private clearHoverIfOutside = () => {
@@ -429,12 +429,7 @@ export class InteractionController extends EventTarget {
     };
 
     if (annotation && !state.options.isEditable(annotation)) {
-      const opts = this.ogma.getOptions().interactions;
-      this.savedPan = opts?.pan?.enabled ?? true;
-      this.savedDrag = opts?.drag?.enabled ?? true;
-      this.ogma.setOptions({
-        interactions: { pan: { enabled: false }, drag: { enabled: false } }
-      });
+      this.releasePanAndDrag ??= suspendPanAndDrag(this.ogma);
     }
 
     // A not-yet-selected annotation is selected immediately, so its handler
@@ -596,8 +591,16 @@ export class InteractionController extends EventTarget {
       container.removeEventListener("mouseup", this.onMouseUp, true);
       container.removeEventListener("wheel", this.onWheel, true);
       container.removeEventListener("mouseleave", this.onMouseLeave);
-      window.removeEventListener("mouseup", this.onWindowMouseUp);
-      window.removeEventListener("mousedown", this.onWindowMouseDown, true);
+      const win = getBrowserWindow();
+      win?.removeEventListener(
+        "mouseup",
+        this.onWindowMouseUp as EventListener
+      );
+      win?.removeEventListener(
+        "mousedown",
+        this.onWindowMouseDown as EventListener,
+        true
+      );
     }
     this.ogma.events.off(this.onNativeDragStart);
     this.ogma.events.off(this.onNativeDragEnd);

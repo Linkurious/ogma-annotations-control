@@ -404,6 +404,44 @@ describe("Comments", () => {
     expect(setOptionsCalls).toBe(0);
   }, 10000);
 
+  it("should leave the host's panning off after a rejected drag of a locked connector tip", async () => {
+    const pos = await session.page.evaluate(() => {
+      editor.enableCommentDrawing({
+        offsetX: 50,
+        offsetY: -50,
+        ...demoStyles.comment
+      });
+      return screenToPage({ x: -100, y: -100 });
+    });
+    await drawComment(session, pos, "note");
+
+    const endScreen = await session.page.evaluate(() => {
+      const arrow = editor
+        .getAnnotations()
+        .features.find((f) => f.properties.type === "arrow") as any;
+      const end = arrow.geometry.coordinates[1];
+      editor.select(arrow.id);
+      // The host app turned panning and node dragging off.
+      ogma.setOptions({
+        interactions: { pan: { enabled: false }, drag: { enabled: false } }
+      });
+      return screenToPage({ x: end[0], y: end[1] });
+    });
+    await session.page.waitForTimeout(150);
+
+    await session.page.mouse.move(endScreen.x, endScreen.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(endScreen.x + 20, endScreen.y + 20);
+    await session.page.mouse.move(endScreen.x + 40, endScreen.y + 40);
+    await session.page.mouse.up();
+
+    const interactions = await session.page.evaluate(() => {
+      const opts = ogma.getOptions().interactions;
+      return { pan: opts?.pan?.enabled, drag: opts?.drag?.enabled };
+    });
+    expect(interactions).toEqual({ pan: false, drag: false });
+  }, 10000);
+
   it("should detach the arrow's node end when dragged away by hand", async () => {
     const pos = await session.page.evaluate(() => {
       editor.enableCommentDrawing({

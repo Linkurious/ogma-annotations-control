@@ -414,6 +414,69 @@ describe("Hovering while an annotation is selected", () => {
     expect(await session.page.locator("textarea").count()).toBe(1);
   }, 10000);
 
+  it("moves a text with the pointer from the press, even after a quick first move", async () => {
+    const point = await addScene("text");
+    const center = () =>
+      session.page.evaluate((id) => {
+        const text = editor.getAnnotation(id)! as unknown as {
+          geometry: { coordinates: number[] };
+        };
+        const [x, y] = text.geometry.coordinates;
+        return { x, y };
+      }, point.selectedId);
+    const before = await center();
+
+    // One 30px jump before the first move event, then 10px more.
+    await session.page.mouse.move(point.selected.x, point.selected.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(point.selected.x + 30, point.selected.y);
+    await session.page.mouse.move(point.selected.x + 40, point.selected.y);
+    await session.page.mouse.up();
+
+    // At zoom 1: graph units are pixels.
+    const after = await center();
+    expect(after.x - before.x).toBeCloseTo(40, 0);
+    expect(after.y - before.y).toBeCloseTo(0, 0);
+  }, 10000);
+
+  it("drags one annotation when a press is on a selected polygon's vertex under a selected text", async () => {
+    const { press, ids } = await session.page.evaluate(() => {
+      const polygon = createPolygon([
+        [
+          [-100, -40],
+          [20, -40],
+          [20, 40],
+          [-100, 40],
+          [-100, -40]
+        ]
+      ]);
+      // Over the polygon's top-left vertex.
+      const text = createText(-130, -70, 60, 60, "over");
+      editor.add(polygon);
+      editor.add(text);
+      editor.select([polygon.id, text.id]);
+      const w = window as unknown as { dragStarts: unknown[] };
+      w.dragStarts = [];
+      editor.on("dragstart", (evt) => w.dragStarts.push(evt.id));
+      return {
+        press: screenToPage({ x: -100, y: -40 }),
+        ids: [polygon.id, text.id]
+      };
+    });
+
+    await session.page.mouse.move(press.x, press.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(press.x - 20, press.y - 20);
+    await session.page.mouse.move(press.x - 40, press.y - 40);
+    await session.page.mouse.up();
+
+    const dragStarts = await session.page.evaluate(
+      () => (window as unknown as { dragStarts: unknown[] }).dragStarts
+    );
+    expect(dragStarts).toHaveLength(1);
+    expect(ids).toContain(dragStarts[0]);
+  }, 10000);
+
   it("closes the editor on a keyboard-activated click outside after a click in it", async () => {
     const point = await addScene("text");
     // Already selected: a click starts editing, then a click in the editor.
