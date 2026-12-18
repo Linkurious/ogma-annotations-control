@@ -36,6 +36,7 @@ export abstract class Handler<
   protected store: Store;
   protected draggingWasEnabled: boolean = true;
   private releaseNodeDetection?: () => void;
+  private liveUpdatesAtDragStart?: Set<string>;
 
   constructor(ogma: Ogma, store: Store) {
     super();
@@ -217,6 +218,11 @@ export abstract class Handler<
   protected disablePanning = () => {
     this.releasePanAndDrag ??= suspendPanAndDrag(this.ogma);
     this.releaseNodeDetection ??= suspendNodeDetection(this.ogma);
+    // Every drag start comes through here: what's in flight already isn't
+    // the drag's to cancel (see cancelDrag).
+    this.liveUpdatesAtDragStart ??= new Set(
+      Object.keys(this.store.getState().liveUpdates)
+    );
   };
 
   // Only undoes what disablePanning did: called with no drag in progress
@@ -226,6 +232,7 @@ export abstract class Handler<
     this.releasePanAndDrag = undefined;
     this.releaseNodeDetection?.();
     this.releaseNodeDetection = undefined;
+    this.liveUpdatesAtDragStart = undefined;
   };
 
   // Capture phase on the window, so UI under the pointer that stops the
@@ -351,7 +358,12 @@ export abstract class Handler<
     // Detached, or switched to another annotation, in the middle of a drag
     // (undo, a remote update, code changing the selection): cancel it, or
     // the store would stay in drag mode and no hover would work anymore.
-    if (this.dragging && this.annotation !== null) this.cancelDrag();
+    if (
+      this.dragging &&
+      this.annotation !== null &&
+      annotation?.id !== this.annotation
+    )
+      this.cancelDrag();
 
     this.annotation = annotation ? annotation.id : null;
     if (this.annotation !== null) {
@@ -370,17 +382,30 @@ export abstract class Handler<
     }
   }
 
-  /** Ends the drag in progress without applying it, and says so. */
+  /**
+   * Drops the drag in progress without applying it. Not a dragend: nothing
+   * was dragged anywhere, and listeners (the host, comment drawing) would
+   * take it for a finished drag.
+   */
   private cancelDrag() {
-    const id = this.annotation;
-    this.store.getState().cancelLiveUpdates();
-    this.clearDragState();
-    this.dispatchEvent(
-      new CustomEvent(EVT_DRAG_END, {
-        detail: { id, position: { x: 0, y: 0 } }
-      })
+    const state = this.store.getState();
+    // Only the drag's own changes (the annotation, and arrows linked to it
+    // that followed): others in flight, like a comment's typed text, stay.
+    const before = this.liveUpdatesAtDragStart ?? new Set<string>();
+    state.clearLiveUpdates(
+      Object.keys(state.liveUpdates).filter((id) => !before.has(id))
     );
+    if (state.drawingFeature === this.annotation)
+      this.store.setState({ drawingFeature: null });
+    this.onDragCancel();
+    this.clearDragState();
+    // The drag mode AnnotationEditor set on dragstart, and clears on dragend.
+    this.store.setState({ isDragging: false });
   }
+
+  /** Resets a handler's own per-drag state when a drag is cancelled:
+   * onDragEnd does it when one ends. */
+  protected onDragCancel(): void {}
 
   /** Is `id` the annotation this handler is currently tracking? */
   isAnnotation(id: Id): boolean {

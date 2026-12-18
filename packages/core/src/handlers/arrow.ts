@@ -53,6 +53,10 @@ export class ArrowHandler extends Handler<Arrow, Handle> {
   private links: Links;
   private snap: Snap | null = null;
 
+  protected onDragCancel() {
+    this.snap = null;
+  }
+
   constructor(ogma: Ogma, store: Store, snapping: Snapping, links: Links) {
     super(ogma, store);
     this.snapping = snapping;

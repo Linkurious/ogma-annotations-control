@@ -455,6 +455,12 @@ describe("Hovering while an annotation is selected", () => {
 
   it("keeps hover working after a drag is cut short by a selection change", async () => {
     const point = await addScene("box");
+    await session.page.evaluate(() => {
+      const w = window as unknown as { dragEnds: unknown[] };
+      w.dragEnds = [];
+      editor.on("dragend", (evt) => w.dragEnds.push(evt.id));
+    });
+    const before = await geometryOf(point.selectedId);
     await session.page.mouse.move(point.selected.x, point.selected.y);
     await session.page.mouse.down();
     await session.page.mouse.move(point.selected.x + 5, point.selected.y, {
@@ -464,6 +470,13 @@ describe("Hovering while an annotation is selected", () => {
     await session.page.evaluate(() => editor.unselect());
     await session.page.mouse.up();
     expect((await storeState()).isDragging).toBe(false);
+    // Cancelled, not finished: no dragend, and the box is where it was.
+    expect(
+      await session.page.evaluate(
+        () => (window as unknown as { dragEnds: unknown[] }).dragEnds
+      )
+    ).toEqual([]);
+    expect(await geometryOf(point.selectedId)).toBe(before);
 
     await session.page.mouse.move(point.other.x, point.other.y, { steps: 5 });
     await nextFrame();
