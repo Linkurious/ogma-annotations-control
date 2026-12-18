@@ -58,6 +58,14 @@ export abstract class Handler<
     }
     if (this.startDragFromPress(evt)) return;
 
+    // Another drag owns the pointer (an Ogma node, or another annotation):
+    // nothing to hover. InteractionController doesn't update the hover
+    // during a drag either, so a hover set here would stay stuck.
+    if (this.store.getState().isDragging) {
+      this.clearHandleHover();
+      return;
+    }
+
     // This listens on the window, so it also sees moves outside the graph.
     // There the annotation can't be hovered (InteractionController clears
     // the hover on mouseleave), even with a button held: only a drag in
@@ -235,6 +243,15 @@ export abstract class Handler<
     this.savedDetectOption = undefined;
   };
 
+  // Releases inside the graph are handleMouseUp's, in the bubble phase:
+  // after InteractionController.onMouseUp, which reads isDragging to tell a
+  // click from the end of a drag.
+  private handleMouseUpOutside = (evt: MouseEvent): void => {
+    const container = this.ogma.getContainer();
+    if (container && evt.composedPath().includes(container)) return;
+    this.handleMouseUp(evt);
+  };
+
   handleMouseUp = (evt: MouseEvent): void => {
     if (!this.isActive()) return;
     if (!this.dragging) {
@@ -325,6 +342,7 @@ export abstract class Handler<
       win.removeEventListener("mousemove", this.handleMouseMove);
       container.removeEventListener("mousemove", this.markMoveInside, true);
       win.removeEventListener("mouseup", this.handleMouseUp);
+      win.removeEventListener("mouseup", this.handleMouseUpOutside, true);
       container.removeEventListener("mousedown", this.handleMouseDown, true);
       win.removeEventListener("click", this.onClick as EventListener);
     }
@@ -335,6 +353,9 @@ export abstract class Handler<
         win.addEventListener("mousemove", this.handleMouseMove);
         container.addEventListener("mousemove", this.markMoveInside, true);
         win.addEventListener("mouseup", this.handleMouseUp, false);
+        // Capture phase too, for releases outside the graph: host UI there
+        // may stop their propagation, and the drag would never end.
+        win.addEventListener("mouseup", this.handleMouseUpOutside, true);
         container.addEventListener("mousedown", this.handleMouseDown, true);
         // Let annotation UI stop propagation before outside-click handling.
         win.addEventListener("click", this.onClick as EventListener);

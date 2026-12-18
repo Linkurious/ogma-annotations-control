@@ -101,6 +101,31 @@ describe("Locked and hidden annotations", () => {
     expect(interactions).toEqual({ pan: true, drag: true });
   }, 10000);
 
+  it("gives back panning and node dragging when the control is destroyed during a press on a locked annotation", async () => {
+    const screen = await session.page.evaluate(async () => {
+      createOgma({});
+      await ogma.view.locateGraph();
+      const box = createBox(-100, -100, 100, 60);
+      const editor = new Control(ogma, {
+        isEditable: (a) => a.id !== box.id
+      });
+      window.editor = editor;
+      editor.add(box);
+      return screenToPage({ x: -50, y: -70 });
+    });
+
+    await session.page.mouse.move(screen.x, screen.y);
+    await session.page.mouse.down();
+    await session.page.evaluate(() => editor.destroy());
+    await session.page.mouse.up();
+
+    const interactions = await session.page.evaluate(() => {
+      const opts = ogma.getOptions().interactions;
+      return { pan: opts?.pan?.enabled, drag: opts?.drag?.enabled };
+    });
+    expect(interactions).toEqual({ pan: true, drag: true });
+  }, 10000);
+
   it("a hidden annotation is undrawn and unclickable, but stays in the data API and out of an SVG export", async () => {
     const { hiddenId, otherId, hiddenScreen } = await session.page.evaluate(
       async () => {

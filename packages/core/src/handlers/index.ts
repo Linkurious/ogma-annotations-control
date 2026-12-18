@@ -168,6 +168,8 @@ export class AnnotationEditor extends EventTarget {
   }
 
   destroy() {
-    return;
+    // Detach every handler: removes its window listeners, and ends a drag
+    // in progress, giving the host back its panning and node dragging.
+    this.handlers.forEach((handler) => handler.stopEditing());
   }
 }

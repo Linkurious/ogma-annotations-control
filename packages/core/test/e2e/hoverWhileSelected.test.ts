@@ -248,6 +248,72 @@ describe("Hovering while an annotation is selected", () => {
     expect(await geometryOf(point.selectedId)).toBe(before);
   }, 10000);
 
+  it("ends a drag released over host UI that stops the release", async () => {
+    const point = await addScene("box");
+    const { below, corner } = await session.page.evaluate(() => {
+      const rect = ogma.getContainer()!.getBoundingClientRect();
+      // Host UI below the graph that keeps its mouseups to itself.
+      const panel = document.createElement("div");
+      Object.assign(panel.style, {
+        position: "absolute",
+        left: `${rect.left}px`,
+        top: `${rect.bottom + 5}px`,
+        width: `${rect.width}px`,
+        height: "40px"
+      });
+      panel.addEventListener("mouseup", (evt) => evt.stopPropagation());
+      document.body.appendChild(panel);
+      return {
+        below: { x: rect.left + rect.width / 2, y: rect.bottom + 20 },
+        corner: screenToPage({ x: -220, y: -40 })
+      };
+    });
+
+    // Drag the selected box out of the graph and release over the panel.
+    await session.page.mouse.move(point.selected.x, point.selected.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(point.selected.x + 2, point.selected.y);
+    await session.page.mouse.move(below.x, below.y, { steps: 5 });
+    await session.page.mouse.up();
+    expect((await storeState()).isDragging).toBe(false);
+    const dropped = await geometryOf(point.selectedId);
+
+    // Then, with no button down, back over the graph: the box stays.
+    await session.page.mouse.move(corner.x, corner.y, { steps: 5 });
+    await session.page.mouse.move(corner.x - 30, corner.y - 30, { steps: 5 });
+
+    expect((await storeState()).isDragging).toBe(false);
+    expect(await geometryOf(point.selectedId)).toBe(dropped);
+  }, 10000);
+
+  it("doesn't hover a selected text that a node is dragged across", async () => {
+    const point = await addScene("text");
+    const { node, over, past } = await session.page.evaluate(async () => {
+      await ogma.addNode({
+        id: "dragged",
+        attributes: { x: -160, y: 150, radius: 20 }
+      });
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      return {
+        node: screenToPage({ x: -160, y: 150 }),
+        over: screenToPage({ x: -160, y: 0 }),
+        past: screenToPage({ x: -40, y: 0 })
+      };
+    });
+
+    // Drag the node across the selected text's body and on past it.
+    await session.page.mouse.move(node.x, node.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(over.x, over.y, { steps: 10 });
+    await session.page.mouse.move(past.x, past.y, { steps: 10 });
+    await nextFrame();
+
+    const hover = await hoverState();
+    await session.page.mouse.up();
+    expect(hover.hovered).not.toBe(point.selectedId);
+    expect(hover.withHoverClass).not.toContain(String(point.selectedId));
+  }, 10000);
+
   it("doesn't resize a box from a handle the view has panned away from", async () => {
     const point = await addScene("box");
     const corner = await session.page.evaluate(() =>
