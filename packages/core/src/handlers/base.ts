@@ -19,10 +19,6 @@ import { isAnnotationLinkTarget } from "../utils/rendering";
 // Moves over a handle of some handler's annotation - see clearHandleHover.
 const handleHoverMoves = new WeakSet<object>();
 
-// Presses (InteractionController records a new point object for each) that
-// have started an annotation drag - see Handler.startDragFromPress.
-const draggedPresses = new WeakSet<Point>();
-
 export abstract class Handler<
   T extends Annotation,
   Handle
@@ -93,16 +89,15 @@ export abstract class Handler<
     const press = state.mousePressPoint;
     // Tried once per press if this handler turns the drag down: retrying on
     // every move would flip the hover, cursor and panning back and forth.
-    // And one press drags one annotation, even when several selected ones
-    // have a handle under it.
     if (
       !state.mousePressed ||
       !press ||
-      // Another drag (an Ogma node, or another annotation) owns this press:
-      // an annotation moving under its point mustn't be grabbed mid-way.
+      // Another drag owns this press: an Ogma node (an annotation moving
+      // under its point mustn't be grabbed mid-way), or another annotation
+      // (several selected ones can have a handle under one press; the
+      // first drag's dragstart has already set isDragging).
       state.isDragging ||
-      press === this.rejectedPress ||
-      draggedPresses.has(press)
+      press === this.rejectedPress
     )
       return false;
 
@@ -130,7 +125,6 @@ export abstract class Handler<
     // From the press, not this move (onDragStart sets it to the pointer):
     // or the annotation would trail the pointer by this first move.
     this.dragStartPoint = press;
-    this.claimPress();
     this.dispatchEvent(
       new CustomEvent(EVT_DRAG_START, {
         detail: {
@@ -185,14 +179,6 @@ export abstract class Handler<
     // Plain objects (synthetic calls) aren't real moves outside anything.
     if (!(evt instanceof Event) || !this.ogma.getContainer()) return false;
     return evt !== this.lastMoveInside;
-  }
-
-  /** Marks the current press as having started an annotation drag, so no
-   * other handler starts one from it too. For drags started on mousedown,
-   * outside startDragFromPress. */
-  protected claimPress() {
-    const press = this.store.getState().mousePressPoint;
-    if (press) draggedPresses.add(press);
   }
 
   /**
@@ -250,7 +236,22 @@ export abstract class Handler<
 
   cancelEdit() {
     if (!this.isActive() || this.annotation === null) return;
+    if (this.dragging) this.abandonDrag();
+    else this.clearDragState();
+  }
+
+  /**
+   * Ends a drag that is cut short (the handler detached or cancelled
+   * mid-drag: undo, a remote update, code changing the selection) without
+   * applying it. No dragend follows such a drag, so the store's drag mode
+   * (set on dragstart) is ended here: annotation drags don't start while
+   * it's on, so it would otherwise block every later one.
+   */
+  private abandonDrag() {
+    const state = this.store.getState();
+    if (this.annotation !== null) state.clearLiveUpdates([this.annotation]);
     this.clearDragState();
+    if (state.isDragging) this.store.setState({ isDragging: false });
   }
 
   // Keyboard events
@@ -321,6 +322,9 @@ export abstract class Handler<
       container.removeEventListener("mousedown", this.handleMouseDown, true);
       win.removeEventListener("click", this.onClick as EventListener);
     }
+
+    if (this.dragging && (annotation?.id ?? null) !== this.annotation)
+      this.abandonDrag();
 
     this.annotation = annotation ? annotation.id : null;
     if (this.annotation !== null) {

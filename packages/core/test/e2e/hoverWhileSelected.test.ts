@@ -379,6 +379,32 @@ describe("Hovering while an annotation is selected", () => {
     expect(await geometryOf(point.selectedId)).toBe(before);
   }, 10000);
 
+  it("still drags after a drag was cut short by a selection change", async () => {
+    const point = await addScene("text");
+    // Drag the selected text, and have code deselect it mid-drag.
+    await session.page.mouse.move(point.selected.x, point.selected.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(point.selected.x + 5, point.selected.y, {
+      steps: 2
+    });
+    await session.page.evaluate(() => editor.unselect());
+    await session.page.mouse.up();
+    expect((await storeState()).isDragging).toBe(false);
+
+    // Then drag the other text.
+    await session.page.evaluate((id) => editor.select(id), point.id);
+    const before = await geometryOf(point.id);
+    await session.page.waitForTimeout(150);
+    await session.page.mouse.move(point.other.x, point.other.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(point.other.x + 2, point.other.y);
+    await session.page.mouse.move(point.other.x + 30, point.other.y, {
+      steps: 5
+    });
+    await session.page.mouse.up();
+    expect(await geometryOf(point.id)).not.toBe(before);
+  }, 10000);
+
   it("doesn't resize a box from a handle the view has panned away from", async () => {
     const point = await addScene("box");
     const corner = await session.page.evaluate(() =>

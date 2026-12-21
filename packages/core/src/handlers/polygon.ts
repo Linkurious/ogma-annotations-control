@@ -63,7 +63,6 @@ export class PolygonHandler extends Handler<Polygon, Handle> {
       clientX: clientPos.x,
       clientY: clientPos.y
     } as MouseEvent);
-    this.claimPress();
     return this;
   }
 
@@ -157,7 +156,6 @@ export class PolygonHandler extends Handler<Polygon, Handle> {
 
     this.dragStartPoint = this.clientToCanvas(evt);
     if (!this.onDragStart(evt)) return;
-    this.claimPress();
     this.dispatchEvent(
       new CustomEvent(EVT_DRAG_START, {
         detail: {

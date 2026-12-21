@@ -340,7 +340,6 @@ export class ArrowHandler extends Handler<Arrow, Handle> {
 
     // Start live update
     this.onDragStart({ clientX: clientPos.x, clientY: clientPos.y });
-    this.claimPress();
   }
 
   public link(

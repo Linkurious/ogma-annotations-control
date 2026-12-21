@@ -742,7 +742,6 @@ export class TextHandler extends Handler<Text | Comment, Handle> {
       clientX: clientPos.x,
       clientY: clientPos.y
     } as MouseEvent);
-    this.claimPress();
   }
 
   public setAnnotation(annotation: Text | Comment | null): void {
