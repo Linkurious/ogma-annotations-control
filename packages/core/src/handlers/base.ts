@@ -110,11 +110,17 @@ export abstract class Handler<
     this.detectHandle(this.pressPosition(press), this.ogma.view.getZoom());
     if (!this.hoveredHandle) return false;
 
+    // Taken before onDragStart, which gives back its own suspension when it
+    // turns the drag down: so the graph's options don't flip on and off.
+    const releasePress = suspendPanAndDrag(this.ogma);
     if (!this.onDragStart(evt)) {
-      // Turned down (a locked connector tip): no drag to announce, and no
-      // dragend would ever follow. Put back the hover and cursor that
-      // InteractionController set for this move, which the hit test above
-      // replaced with the press point's.
+      // Turned down (a locked connector, or its tip): no drag to announce,
+      // and no dragend would ever follow. Like a press on a locked
+      // annotation (see InteractionController), the press still mustn't
+      // pan the graph or drag a node: keep them off until it ends.
+      this.holdUntilPressEnds(releasePress);
+      // Put back the hover and cursor that InteractionController set for
+      // this move, which the hit test above replaced with the press point's.
       this.rejectedPress = press;
       this.clearHandleHover();
       if (this.store.getState().hoveredFeature !== state.hoveredFeature)
@@ -122,6 +128,7 @@ export abstract class Handler<
       this.setCursor(cursor);
       return false;
     }
+    releasePress();
     // From the press, not this move (onDragStart sets it to the pointer):
     // or the annotation would trail the pointer by this first move.
     this.dragStartPoint = press;
@@ -135,6 +142,22 @@ export abstract class Handler<
     );
     this.disablePanning();
     return true;
+  }
+
+  // Calls `release` once the current press ends (InteractionController
+  // clears mousePressed on any release, inside the graph or not). Watches
+  // the store rather than this handler's own mouseup listener, which is
+  // gone if the handler detaches before the release.
+  private holdUntilPressEnds(release: () => void) {
+    if (!this.store.getState().mousePressed) return release();
+    const unsubscribe = this.store.subscribe(
+      (state) => state.mousePressed,
+      (pressed) => {
+        if (pressed) return;
+        unsubscribe();
+        release();
+      }
+    );
   }
 
   // The press point (graph coordinates, so it follows the view) as the

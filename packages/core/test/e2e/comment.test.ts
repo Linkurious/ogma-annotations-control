@@ -404,6 +404,50 @@ describe("Comments", () => {
     expect(setOptionsCalls).toBe(0);
   }, 10000);
 
+  it("should not pan the graph while dragging a locked connector's body", async () => {
+    const pos = await session.page.evaluate(() => {
+      editor.enableCommentDrawing({
+        offsetX: 50,
+        offsetY: -50,
+        ...demoStyles.comment
+      });
+      return screenToPage({ x: -100, y: -100 });
+    });
+    await drawComment(session, pos, "note");
+
+    const midScreen = await session.page.evaluate(() => {
+      const arrow = editor
+        .getAnnotations()
+        .features.find((f) => f.properties.type === "arrow") as any;
+      const [start, end] = arrow.geometry.coordinates;
+      editor.select(arrow.id);
+      return screenToPage({
+        x: (start[0] + end[0]) / 2,
+        y: (start[1] + end[1]) / 2
+      });
+    });
+    await session.page.waitForTimeout(150);
+
+    const centerBefore = await session.page.evaluate(() =>
+      ogma.view.getCenter()
+    );
+    await session.page.mouse.move(midScreen.x, midScreen.y);
+    await session.page.mouse.down();
+    for (let i = 1; i <= 5; i++)
+      await session.page.mouse.move(midScreen.x + 15 * i, midScreen.y + 10 * i);
+    const centerDuring = await session.page.evaluate(() =>
+      ogma.view.getCenter()
+    );
+    await session.page.mouse.up();
+
+    const panAfter = await session.page.evaluate(
+      () => ogma.getOptions().interactions?.pan?.enabled
+    );
+    expect(centerDuring).toEqual(centerBefore);
+    // Given back once the press is over.
+    expect(panAfter).toBe(true);
+  }, 10000);
+
   it("should leave the host's panning off after a rejected drag of a locked connector tip", async () => {
     const pos = await session.page.evaluate(() => {
       editor.enableCommentDrawing({
