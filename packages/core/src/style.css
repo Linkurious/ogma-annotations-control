@@ -304,7 +304,8 @@ svg text {
   fill: var(--handle-color);
 }
 
-.annotation-text a:hover {
+.annotation-text a:hover,
+.annotation-text a.ogma-annotation-link-hover {
   text-decoration: underline;
 }
 
