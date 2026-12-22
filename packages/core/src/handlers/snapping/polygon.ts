@@ -150,8 +150,6 @@ export function snapToPolygon(
   polygons: Polygon[],
   magnetRadius: number
 ): PolygonSnap | null {
-  const tension = 0.5; // Same as renderer
-
   for (const polygon of polygons) {
     const coords = polygon.geometry.coordinates[0];
     const points = coords.slice(0, -1); // Remove closing duplicate
@@ -184,24 +182,10 @@ export function snapToPolygon(
     let closestDist = isInside ? Infinity : magnetRadius;
 
     for (let i = 0; i < points.length; i++) {
-      const p0 = points[(i - 1 + points.length) % points.length];
-      const p1 = points[i];
-      const p2 = points[(i + 1) % points.length];
-      const p3 = points[(i + 2) % points.length];
-
-      // Calculate Catmull-Rom control points
-      const cp1x = p1[0] + ((p2[0] - p0[0]) / 6) * tension;
-      const cp1y = p1[1] + ((p2[1] - p0[1]) / 6) * tension;
-      const cp2x = p2[0] - ((p3[0] - p1[0]) / 6) * tension;
-      const cp2y = p2[1] - ((p3[1] - p1[1]) / 6) * tension;
-
       // Find closest point on this Bezier curve segment
       const result = findClosestPointOnBezierCurve(
         point,
-        { x: p1[0], y: p1[1] },
-        { x: cp1x, y: cp1y },
-        { x: cp2x, y: cp2y },
-        { x: p2[0], y: p2[1] }
+        ...outlineSegment(points, i)
       );
 
       if (result) {
@@ -237,4 +221,108 @@ export function snapToPolygon(
   }
 
   return null;
+}
+
+/**
+ * Segment `i` of a polygon's outline as the renderer draws it (a Catmull-Rom
+ * spline, see renderer/shapes/polygon.ts): the cubic Bezier from vertex `i`
+ * to vertex `i + 1`, as [start, control 1, control 2, end]. `points` has no
+ * closing duplicate.
+ */
+function outlineSegment(
+  points: Position[],
+  i: number
+): [Point, Point, Point, Point] {
+  const tension = 0.5; // Same as renderer
+  const n = points.length;
+  const p0 = points[(i - 1 + n) % n];
+  const p1 = points[i];
+  const p2 = points[(i + 1) % n];
+  const p3 = points[(i + 2) % n];
+  return [
+    { x: p1[0], y: p1[1] },
+    {
+      x: p1[0] + ((p2[0] - p0[0]) / 6) * tension,
+      y: p1[1] + ((p2[1] - p0[1]) / 6) * tension
+    },
+    {
+      x: p2[0] - ((p3[0] - p1[0]) / 6) * tension,
+      y: p2[1] - ((p3[1] - p1[1]) / 6) * tension
+    },
+    { x: p2[0], y: p2[1] }
+  ];
+}
+
+/** A place on a polygon's drawn outline: segment index and curve parameter. */
+export type OutlinePosition = { segment: number; t: number };
+
+/**
+ * Where `point` lies on `polygon`'s drawn outline, or null if it is farther
+ * than `tolerance` from it (inside or outside the polygon). Polygons with
+ * fewer than 3 vertices aren't smoothed and aren't handled.
+ */
+export function locateOnPolygonOutline(
+  point: Point,
+  polygon: Polygon,
+  tolerance: number
+): OutlinePosition | null {
+  const points = polygon.geometry.coordinates[0].slice(0, -1);
+  if (points.length < 3) return null;
+  const distance = (segment: Point[], t: number) =>
+    length(
+      subtract(
+        bezierPoint(t, segment[0], segment[1], segment[2], segment[3]),
+        point
+      )
+    );
+
+  const samples = 20;
+  let best: OutlinePosition | null = null;
+  let bestDist = Infinity;
+  for (let i = 0; i < points.length; i++) {
+    const segment = outlineSegment(points, i);
+    // Coarse samples, then narrow down around the closest one.
+    let t = 0;
+    let dist = Infinity;
+    for (let k = 0; k <= samples; k++) {
+      const d = distance(segment, k / samples);
+      if (d < dist) {
+        dist = d;
+        t = k / samples;
+      }
+    }
+    let lo = Math.max(0, t - 1 / samples);
+    let hi = Math.min(1, t + 1 / samples);
+    for (let k = 0; k < 40; k++) {
+      const a = lo + (hi - lo) / 3;
+      const b = hi - (hi - lo) / 3;
+      if (distance(segment, a) < distance(segment, b)) hi = b;
+      else lo = a;
+    }
+    const refined = (lo + hi) / 2;
+    const refinedDist = distance(segment, refined);
+    if (refinedDist < dist) {
+      dist = refinedDist;
+      t = refined;
+    }
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = { segment: i, t };
+    }
+  }
+  return bestDist <= tolerance ? best : null;
+}
+
+/**
+ * The point at `position` on `polygon`'s drawn outline, or null if the
+ * polygon no longer has that segment.
+ */
+export function pointOnPolygonOutline(
+  polygon: Polygon,
+  { segment, t }: OutlinePosition
+): Point | null {
+  const points = polygon.geometry.coordinates[0].slice(0, -1);
+  if (points.length < 3 || segment >= points.length) return null;
+  const [p0, cp1, cp2, p3] = outlineSegment(points, segment);
+  return bezierPoint(t, p0, cp1, cp2, p3);
 }

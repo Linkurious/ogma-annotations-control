@@ -9,6 +9,7 @@ import type {
   Magnet,
   TargetType,
   Link,
+  Polygon,
   Side
 } from "../../types";
 import { isArrow, isPolygon } from "../../types";
@@ -31,6 +32,21 @@ export type LinksByArrowId = Map<Id, { start?: Id; end?: Id }>;
  *   legitimately hits.
  */
 export type MagnetSource = "absolute" | "stored";
+
+/**
+ * The stored magnet of a link to `polygon` at the absolute graph point
+ * `point`: its position as a 0-1 fraction of the polygon's bbox.
+ */
+export function toPolygonMagnet(polygon: Polygon, point: Point): Point {
+  const bbox = getPolygonBounds(polygon);
+  const bboxWidth = bbox[2] - bbox[0];
+  const bboxHeight = bbox[3] - bbox[1];
+  // Avoid division by zero
+  return {
+    x: bboxWidth > 0 ? (point.x - bbox[0]) / bboxWidth : 0.5,
+    y: bboxHeight > 0 ? (point.y - bbox[1]) / bboxHeight : 0.5
+  };
+}
 
 /**
  * Converts a serialized { x, y } magnet (ExportedLink format) to the typed
@@ -96,20 +112,8 @@ export class LinkIndex {
     if (targetType === TARGET_TYPES.POLYGON && magnetSource === "absolute") {
       const state = this.store.getState();
       const annotation = state.getFeature(targetId);
-      if (annotation && isPolygon(annotation)) {
-        const bbox = getPolygonBounds(annotation);
-        // Convert absolute coordinates to relative (0-1 range) based on bbox
-        const bboxWidth = bbox[2] - bbox[0];
-        const bboxHeight = bbox[3] - bbox[1];
-        const ox = magnet.x - bbox[0];
-        const oy = magnet.y - bbox[1];
-
-        // Avoid division by zero
-        const relativeX = bboxWidth > 0 ? ox / bboxWidth : 0.5;
-        const relativeY = bboxHeight > 0 ? oy / bboxHeight : 0.5;
-
-        adjustedMagnet = { x: relativeX, y: relativeY };
-      }
+      if (annotation && isPolygon(annotation))
+        adjustedMagnet = toPolygonMagnet(annotation, magnet);
     }
 
     // create a link — convert the serialized Point to the typed internal Magnet
@@ -287,6 +291,8 @@ export class LinkIndex {
 
     for (const id of oldIds) {
       const newFeature = newFeatures[id];
+      if (newFeature && isArrow(newFeature))
+        this.syncStoredMagnets(newFeature as Arrow, prevFeatures[id]);
       if (!newFeature || !this.annotationToLink.has(id)) continue;
 
       const prevFeature = prevFeatures[id];
@@ -317,5 +323,26 @@ export class LinkIndex {
     }
 
     return linksToRefresh;
+  }
+
+  /**
+   * Takes on the magnets an existing arrow's `properties.link` now stores,
+   * for links still to the same target: they change without a relink when
+   * the target is reshaped (a polygon's magnet is relative to its bbox, see
+   * PolygonHandler), and back on undo/redo. Refreshing the arrow from a
+   * stale magnet would move its end.
+   */
+  private syncStoredMagnets(arrow: Arrow, prev: Annotation) {
+    const stored = arrow.properties.link;
+    if (!stored || stored === (prev as Arrow).properties.link) return;
+    const linkIds = this.linksByArrowId.get(arrow.id);
+    if (!linkIds) return;
+    for (const side of [SIDE_START, SIDE_END] as const) {
+      const link = linkIds[side] ? this.links.get(linkIds[side]!) : undefined;
+      const data = stored[side];
+      if (!link || !data?.magnet) continue;
+      if (data.id !== link.target || data.type !== link.targetType) continue;
+      link.magnet = toMagnet(data.magnet, link.targetType);
+    }
   }
 }

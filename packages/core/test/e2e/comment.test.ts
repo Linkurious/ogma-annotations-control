@@ -623,6 +623,111 @@ describe("Comments", () => {
     expect(after.offset[1]).toBeCloseTo(before.offset[1], 5);
   }, 10000);
 
+  // Regression test: a polygon link's magnet is relative to the polygon's
+  // bbox, so moving one vertex used to move every linked arrow's end (and
+  // the comments rigidly attached to them), and the drag snapped every end
+  // onto the outline.
+  it("should keep linked arrows in place when a polygon vertex is dragged", async () => {
+    const pos = await session.page.evaluate(() => {
+      const polygon = createPolygon(
+        [
+          [
+            [80, -100],
+            [130, -100],
+            [130, -50],
+            [80, -50],
+            [80, -100]
+          ]
+        ],
+        { id: "poly1" }
+      );
+      editor.add(polygon);
+      // An arrow whose end is inside the polygon, not on its outline, as
+      // an imported one can be: at the middle of its bbox.
+      const arrow = createArrow(200, -75, 105, -75);
+      arrow.properties.link = {
+        end: {
+          id: "poly1",
+          side: "end",
+          type: "polygon",
+          magnet: { x: 0.5, y: 0.5 }
+        }
+      };
+      editor.add(arrow);
+      editor.unselect();
+      editor.enableCommentDrawing({
+        offsetX: 50,
+        offsetY: -50,
+        ...demoStyles.comment
+      });
+      return screenToPage({ x: 105, y: -75 });
+    });
+    // Snaps the connector's end onto the polygon's (top) outline.
+    await drawComment(session, pos, "note");
+    await session.page.waitForTimeout(150);
+
+    const positions = () =>
+      session.page.evaluate(() => {
+        const st = (
+          editor as unknown as {
+            store: { getState: () => { liveUpdates: Record<string, any> } };
+          }
+        ).store.getState();
+        const coords = (type: string, linked?: boolean) => {
+          const f = editor
+            .getAnnotations()
+            .features.find(
+              (f: any) =>
+                f.properties.type === type &&
+                (linked === undefined ||
+                  (f.properties.link?.start?.type === "comment") === linked)
+            ) as any;
+          return (st.liveUpdates[f.id]?.geometry ?? f.geometry).coordinates;
+        };
+        return {
+          plain: coords("arrow", false),
+          connector: coords("arrow", true),
+          comment: coords("comment")
+        };
+      });
+    const before = await positions();
+
+    // Drag the bottom-left vertex, away from both arrows.
+    const { from, to } = await session.page.evaluate(() => {
+      editor.select("poly1");
+      return {
+        from: screenToPage({ x: 80, y: -50 }),
+        to: screenToPage({ x: 40, y: -10 })
+      };
+    });
+    await session.page.waitForTimeout(150);
+    await session.page.mouse.move(from.x, from.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(to.x, to.y, { steps: 10 });
+    const during = await positions();
+    await session.page.mouse.up();
+    await session.page.waitForTimeout(150);
+    const after = await positions();
+
+    const near = (a: number[], b: number[], d: number) =>
+      Math.hypot(a[0] - b[0], a[1] - b[1]) < d;
+    for (const state of [during, after]) {
+      expect(state.plain).toEqual(before.plain);
+      expect(state.comment).toEqual(before.comment);
+      expect(state.connector[0]).toEqual(before.connector[0]);
+      // Its segment of the drawn outline bends a little with the moved
+      // neighbouring vertex; the end follows it, nothing more.
+      expect(near(state.connector[1], before.connector[1], 5)).toBe(true);
+    }
+
+    await session.page.evaluate(() => editor.undo());
+    await session.page.waitForTimeout(150);
+    const undone = await positions();
+    expect(undone.plain).toEqual(before.plain);
+    expect(undone.comment).toEqual(before.comment);
+    expect(near(undone.connector[1], before.connector[1], 1e-6)).toBe(true);
+  }, 15000);
+
   // Regression test: exporting a polygon-attached comment and re-importing
   // that exact export (a save/reload cycle) must not corrupt the link -
   // dragging the polygon afterward must still rigidly carry the comment.

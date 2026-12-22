@@ -1,7 +1,7 @@
 import { Ogma, type Point } from "@linkurious/ogma";
 import { Handler } from "./base";
 import { handleDrag } from "./dragging";
-import { Links } from "./links";
+import { Links, type PolygonAnchors } from "./links";
 import {
   cursors,
   EVT_DRAG,
@@ -35,6 +35,8 @@ export class PolygonHandler extends Handler<Polygon, Handle> {
   private links: Links;
   private isDrawingMode = false;
   private simplificationTolerance = 5; // Graph units
+  // Where the linked arrows were attached when a vertex drag started.
+  private reshapeAnchors?: PolygonAnchors;
 
   constructor(ogma: Ogma, store: Store, links: Links) {
     super(ogma, store);
@@ -203,6 +205,11 @@ export class PolygonHandler extends Handler<Polygon, Handle> {
 
     // Normal manipulation mode
     if (!this.hoveredHandle) return false;
+    const polygon = this.getAnnotation();
+    this.reshapeAnchors =
+      polygon && this.hoveredHandle.type === HandleType.VERTEX
+        ? this.links.capturePolygonAnchors(polygon)
+        : undefined;
     this.dragging = true;
     this.setCursor(cursors.grabbing);
     // Start live update for manipulation
@@ -308,7 +315,8 @@ export class PolygonHandler extends Handler<Polygon, Handle> {
       updatePolygonBbox(updatedPolygon);
       // Apply live update
       this.store.getState().applyLiveUpdate(polygon.id, updatedPolygon);
-      this.links.snapLinkedArrowsDuringDrag(polygon.id);
+      if (this.reshapeAnchors)
+        this.links.followPolygonReshape(updatedPolygon, this.reshapeAnchors);
     }
 
     this.dispatchEvent(new Event(EVT_DRAG));
@@ -369,6 +377,7 @@ export class PolygonHandler extends Handler<Polygon, Handle> {
     if (!this.dragging) return false;
     this.dragging = false;
     this.dragStartPoint = undefined;
+    this.reshapeAnchors = undefined;
 
     const polygon = this.getAnnotation();
     if (!polygon) return false;

@@ -356,7 +356,6 @@ export class ArrowHandler extends Handler<Arrow, Handle> {
       return;
     }
     let extremity = getArrowSide(arrow, side);
-    const link = arrow.properties.link || {};
     let snap: Snap | null = null;
     if (target instanceof Node) {
       // move the extremity to the node position
@@ -383,11 +382,10 @@ export class ArrowHandler extends Handler<Arrow, Handle> {
         // find snapping point to use
         snap = this.snapping.snapToText(extremity, [other as Text]);
       } else if (isPolygon(other)) {
-        // move the extremity to the polygon center position
-        extremity = getPolygonCenter(other);
-        // find snapping point to use
-        snap = this.snapping.snapToPolygon(extremity, [other]);
-        // find snapping point to use
+        // snap from the polygon center onto its outline, and put the
+        // extremity there: that's where the stored magnet points
+        snap = this.snapping.snapToPolygon(getPolygonCenter(other), [other]);
+        if (snap) extremity = snap.point;
       } else {
         throw new Error(
           `Cannot link arrow to annotation of type ${other.properties.type}`
@@ -395,16 +393,16 @@ export class ArrowHandler extends Handler<Arrow, Handle> {
       }
     }
     if (snap) {
-      link[side] = {
-        side,
-        id: snap.id,
-        type: snap.type,
-        magnet: snap.magnet
-      };
+      // Writes the link into arrow.properties.link, its magnet in stored
+      // format: snap.magnet is absolute, a polygon's is kept relative to its
+      // bbox. Storing snap.magnet itself would disagree with the registry.
       this.links.add(arrow, side, snap.id, snap.type, snap.magnet);
       setArrowEndPoint(arrow, side, extremity.x, extremity.y);
       this.store.getState().updateFeature(arrow.id, {
-        properties: { ...arrow.properties, link },
+        properties: {
+          ...arrow.properties,
+          link: { ...arrow.properties.link }
+        },
         geometry: {
           type: arrow.geometry.type,
           coordinates: arrow.geometry.coordinates
