@@ -7,8 +7,7 @@ import {
   EVT_DRAG,
   EVT_COMPLETE_DRAWING,
   handleDetectionThreshold,
-  EVT_DRAG_START,
-  NONE
+  EVT_DRAG_START
 } from "../constants";
 import { Store } from "../store";
 import { ClientMouseEvent, Id, Polygon } from "../types";
@@ -125,8 +124,7 @@ export class PolygonHandler extends Handler<Polygon, Handle> {
         hoveredFeature: this.annotation
       });
     } else {
-      this.store.setState({ hoveredHandle: NONE, hoveredFeature: null });
-      this.hoveredHandle = undefined;
+      this.clearHandleHover(evt);
     }
   }
 
@@ -157,7 +155,7 @@ export class PolygonHandler extends Handler<Polygon, Handle> {
     // start resizing
 
     this.dragStartPoint = this.clientToCanvas(evt);
-    this.onDragStart(evt);
+    if (!this.onDragStart(evt)) return;
     this.dispatchEvent(
       new CustomEvent(EVT_DRAG_START, {
         detail: {

@@ -21,6 +21,27 @@ export function isAnnotationLinkTarget(target: EventTarget | null): boolean {
   return false;
 }
 
+const UI_ROOT_ATTRIBUTE = "data-ogma-annotations-ui";
+
+/**
+ * Marks `root` as the library's own UI (a toolbar, the style panel): a
+ * press inside it is a press on that UI, not on the graph under it, even
+ * when the root sits inside the graph container.
+ */
+export function markUIRoot(root: HTMLElement) {
+  root.setAttribute(UI_ROOT_ATTRIBUTE, "");
+}
+
+/** Whether `evt` happened inside UI marked with markUIRoot. Goes by
+ * composedPath(), so it also works inside a shadow root. */
+export function isUIEvent(evt: Event): boolean {
+  return evt
+    .composedPath()
+    .some(
+      (node) => node instanceof Element && node.hasAttribute(UI_ROOT_ATTRIBUTE)
+    );
+}
+
 /**
  * Source for the bare-URL matcher used to autolink text/comment content.
  * Excludes whitespace and `<` so it never swallows a following HTML tag

@@ -19,6 +19,9 @@ import {
 import { createSVGElement, throttle } from "../../utils/utils";
 import { Renderer } from "../base";
 
+const HOVERED_CLASS = "annotation-hovered";
+const SELECTED_CLASS = "annotation-selected";
+
 export class Shapes extends Renderer<SVGLayer> {
   private features = new Map<Id, SVGGElement>();
   private arrowsRoot: SVGGElement | null = null;
@@ -29,6 +32,13 @@ export class Shapes extends Renderer<SVGLayer> {
   // polygons render into instead of `shapesRoot` - see `renderUnderGraph`.
   private underLayer!: SVGLayer;
   private underGraphRoot: SVGGElement | null = null;
+  // Elements given the hover/selected classes so far - see
+  // applyStateClasses. One record for both layers, and not tied to their
+  // root elements: the roots are rebuilt when a layer's SVG is replaced,
+  // and an annotation's cached element can move between layers (when its
+  // type changes), keeping its classes either way.
+  private markedHovered: Element | null = null;
+  private markedSelected = new Set<Element>();
   private visibleFeatures = new Set<Id>();
   private isExporting: boolean = false;
   constructor(ogma: Ogma, store: Store) {
@@ -169,7 +179,7 @@ export class Shapes extends Renderer<SVGLayer> {
     }
 
     // Apply state classes after rendering
-    this.applyStateClasses(annotationsRoot, hoveredFeature, selectedFeatures);
+    this.applyStateClasses(hoveredFeature, selectedFeatures);
     root.appendChild(annotationsRoot);
     this.visibleFeatures.clear();
     this.visibleFeatures = visibleFeatures;
@@ -225,7 +235,7 @@ export class Shapes extends Renderer<SVGLayer> {
       if (existingElement) this.features.set(feature.id, existingElement);
     }
 
-    this.applyStateClasses(underGraphRoot, hoveredFeature, selectedFeatures);
+    this.applyStateClasses(hoveredFeature, selectedFeatures);
     root.appendChild(underGraphRoot);
   };
 
@@ -396,30 +406,55 @@ export class Shapes extends Renderer<SVGLayer> {
     }
   }
 
+  /**
+   * Puts `annotation-hovered`/`annotation-selected` on the current targets.
+   * The elements are reused across renders, so the ones marked so far are
+   * remembered: only elements whose state changed get a class added or
+   * removed, and none is left on an annotation that is no longer hovered or
+   * selected. Called after rendering each layer; a call for the second one
+   * in the same frame finds nothing to change.
+   */
   private applyStateClasses(
-    root: SVGElement,
-    hoveredFeature: string | number | null,
-    selectedFeatures: Set<string | number>
+    hoveredFeature: Id | null,
+    selectedFeatures: Set<Id>
   ) {
-    // Apply hover state
-    if (hoveredFeature !== null) {
-      const hoveredElement = root.querySelector(
-        `[data-annotation="${hoveredFeature}"]`
-      );
-      if (hoveredElement) {
-        hoveredElement.classList.add("annotation-hovered");
-      }
+    const hovered =
+      hoveredFeature === null ? null : this.elementOf(hoveredFeature);
+    if (hovered !== this.markedHovered) {
+      this.markedHovered?.classList.remove(HOVERED_CLASS);
+      hovered?.classList.add(HOVERED_CLASS);
+      this.markedHovered = hovered;
     }
 
-    // Apply selected state
-    selectedFeatures.forEach((featureId) => {
-      const selectedElement = root.querySelector(
-        `[data-annotation="${featureId}"]`
-      );
-      if (selectedElement) {
-        selectedElement.classList.add("annotation-selected");
+    const selected = new Set<Element>();
+    for (const id of selectedFeatures) {
+      const element = this.elementOf(id);
+      if (element) selected.add(element);
+    }
+    for (const element of this.markedSelected) {
+      if (!selected.has(element)) element.classList.remove(SELECTED_CLASS);
+    }
+    for (const element of selected) {
+      if (!this.markedSelected.has(element)) {
+        element.classList.add(SELECTED_CLASS);
       }
-    });
+    }
+    this.markedSelected = selected;
+  }
+
+  /** The rendered element of annotation `id`, in either layer. The cache is
+   * keyed by the feature's own id, so an id of another type (`"5"` for `5`,
+   * which the store's object lookups accept) falls back to the attribute
+   * selector. */
+  private elementOf(id: Id): Element | null {
+    const element = this.features.get(id);
+    if (element) return element;
+    const selector = `[data-annotation="${id}"]`;
+    return (
+      this.annotationsRoot?.querySelector(selector) ??
+      this.underGraphRoot?.querySelector(selector) ??
+      null
+    );
   }
 
   public refresh = (): void => {

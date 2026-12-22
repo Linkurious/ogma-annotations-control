@@ -338,6 +338,154 @@ describe("Comments", () => {
   // Regression test: the free end of a comment's connector arrow (the node
   // side, not the comment side) must be draggable away from its target and
   // stay detached - not snap back or drag the whole comment along with it.
+  it("should leave drag mode when a locked connector tip is pressed and moved fast", async () => {
+    const pos = await session.page.evaluate(() => {
+      editor.enableCommentDrawing({
+        offsetX: 50,
+        offsetY: -50,
+        ...demoStyles.comment
+      });
+      // On node n1 at (-100, -100)
+      return screenToPage({ x: -100, y: -100 });
+    });
+    await drawComment(session, pos, "note");
+
+    // Detaching is off by default, so the tip stays locked to the node.
+    const { endScreen } = await session.page.evaluate(() => {
+      const arrow = editor
+        .getAnnotations()
+        .features.find((f) => f.properties.type === "arrow") as any;
+      const end = arrow.geometry.coordinates[1];
+      editor.select(arrow.id);
+      return {
+        endScreen: screenToPage({ x: end[0], y: end[1] })
+      };
+    });
+    await session.page.waitForTimeout(150);
+
+    // The first move already leaves the tip's small handle.
+    await session.page.mouse.move(endScreen.x, endScreen.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(endScreen.x + 20, endScreen.y + 20);
+    // The drag was turned down on that first move: the next ones must not
+    // try (and turn it down, resetting the graph's options) again.
+    await session.page.evaluate(() => {
+      const w = window as unknown as { setOptionsCalls: number };
+      w.setOptionsCalls = 0;
+      const setOptions = ogma.setOptions.bind(ogma);
+      ogma.setOptions = ((options: Parameters<typeof setOptions>[0]) => {
+        w.setOptionsCalls++;
+        return setOptions(options);
+      }) as typeof ogma.setOptions;
+    });
+    for (let i = 3; i <= 6; i++)
+      await session.page.mouse.move(endScreen.x + 20 * i, endScreen.y + 20);
+    const setOptionsCalls = await session.page.evaluate(
+      () => (window as unknown as { setOptionsCalls: number }).setOptionsCalls
+    );
+    await session.page.mouse.up();
+
+    const after = await session.page.evaluate(() => {
+      const arrow = editor
+        .getAnnotations()
+        .features.find((f) => f.properties.type === "arrow") as any;
+      return {
+        isDragging: (
+          editor as unknown as {
+            store: { getState: () => { isDragging: boolean } };
+          }
+        ).store.getState().isDragging,
+        endLink: arrow.properties.link?.end?.type ?? null
+      };
+    });
+    expect(after.isDragging).toBe(false);
+    // Still on its node (which Ogma may have dragged, tip and all).
+    expect(after.endLink).toBe("node");
+    expect(setOptionsCalls).toBe(0);
+  }, 10000);
+
+  it("should not pan the graph while dragging a locked connector's body", async () => {
+    const pos = await session.page.evaluate(() => {
+      editor.enableCommentDrawing({
+        offsetX: 50,
+        offsetY: -50,
+        ...demoStyles.comment
+      });
+      return screenToPage({ x: -100, y: -100 });
+    });
+    await drawComment(session, pos, "note");
+
+    const midScreen = await session.page.evaluate(() => {
+      const arrow = editor
+        .getAnnotations()
+        .features.find((f) => f.properties.type === "arrow") as any;
+      const [start, end] = arrow.geometry.coordinates;
+      editor.select(arrow.id);
+      return screenToPage({
+        x: (start[0] + end[0]) / 2,
+        y: (start[1] + end[1]) / 2
+      });
+    });
+    await session.page.waitForTimeout(150);
+
+    const centerBefore = await session.page.evaluate(() =>
+      ogma.view.getCenter()
+    );
+    await session.page.mouse.move(midScreen.x, midScreen.y);
+    await session.page.mouse.down();
+    for (let i = 1; i <= 5; i++)
+      await session.page.mouse.move(midScreen.x + 15 * i, midScreen.y + 10 * i);
+    const centerDuring = await session.page.evaluate(() =>
+      ogma.view.getCenter()
+    );
+    await session.page.mouse.up();
+
+    const panAfter = await session.page.evaluate(
+      () => ogma.getOptions().interactions?.pan?.enabled
+    );
+    expect(centerDuring).toEqual(centerBefore);
+    // Given back once the press is over.
+    expect(panAfter).toBe(true);
+  }, 10000);
+
+  it("should leave the host's panning off after a rejected drag of a locked connector tip", async () => {
+    const pos = await session.page.evaluate(() => {
+      editor.enableCommentDrawing({
+        offsetX: 50,
+        offsetY: -50,
+        ...demoStyles.comment
+      });
+      return screenToPage({ x: -100, y: -100 });
+    });
+    await drawComment(session, pos, "note");
+
+    const endScreen = await session.page.evaluate(() => {
+      const arrow = editor
+        .getAnnotations()
+        .features.find((f) => f.properties.type === "arrow") as any;
+      const end = arrow.geometry.coordinates[1];
+      editor.select(arrow.id);
+      // The host app turned panning and node dragging off.
+      ogma.setOptions({
+        interactions: { pan: { enabled: false }, drag: { enabled: false } }
+      });
+      return screenToPage({ x: end[0], y: end[1] });
+    });
+    await session.page.waitForTimeout(150);
+
+    await session.page.mouse.move(endScreen.x, endScreen.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(endScreen.x + 20, endScreen.y + 20);
+    await session.page.mouse.move(endScreen.x + 40, endScreen.y + 40);
+    await session.page.mouse.up();
+
+    const interactions = await session.page.evaluate(() => {
+      const opts = ogma.getOptions().interactions;
+      return { pan: opts?.pan?.enabled, drag: opts?.drag?.enabled };
+    });
+    expect(interactions).toEqual({ pan: false, drag: false });
+  }, 10000);
+
   it("should detach the arrow's node end when dragged away by hand", async () => {
     const pos = await session.page.evaluate(() => {
       editor.enableCommentDrawing({

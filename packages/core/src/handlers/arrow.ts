@@ -94,8 +94,7 @@ export class ArrowHandler extends Handler<Arrow, Handle> {
           hoveredFeature: this.annotation
         });
       } else {
-        this.store.setState({ hoveredHandle: -1, hoveredFeature: null });
-        this.hoveredHandle = undefined;
+        this.clearHandleHover(evt);
       }
     }
   }
