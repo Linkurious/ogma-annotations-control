@@ -118,7 +118,9 @@ export class ArrowHandler extends Handler<Arrow, Handle> {
 
     const handle = this.hoveredHandle!;
     const annotation = this.getAnnotation()!;
-    const link = annotation.properties.link || {};
+    // A copy: the stored feature's own link object must stay as it was
+    // until the drag commits.
+    const link = { ...annotation.properties.link };
     const mousePoint = this.clientToCanvas(evt);
     this.snap = this.snapping.snap(mousePoint);
     const point = this.snap?.point || mousePoint;
@@ -145,7 +147,7 @@ export class ArrowHandler extends Handler<Arrow, Handle> {
           side: handle.type,
           id: this.snap.id,
           type: this.snap.type,
-          magnet: this.snap.magnet
+          magnet: this.links.storedMagnet(this.snap)
         };
       }
     } else if (handle.type === HandleType.END) {
@@ -160,7 +162,7 @@ export class ArrowHandler extends Handler<Arrow, Handle> {
           side: handle.type,
           id: this.snap.id,
           type: this.snap.type,
-          magnet: this.snap.magnet
+          magnet: this.links.storedMagnet(this.snap)
         };
       }
     }
@@ -296,7 +298,7 @@ export class ArrowHandler extends Handler<Arrow, Handle> {
               side: SIDE_START,
               id: snap.id,
               type: snap.type,
-              magnet: snap.magnet
+              magnet: this.links.storedMagnet(snap)
             }
           }
         }

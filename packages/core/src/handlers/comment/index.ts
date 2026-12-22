@@ -111,7 +111,7 @@ export class CommentDrawingHandler extends Handler<Comment, never> {
           side: SIDE_START,
           id: snap.id,
           type: snap.type,
-          magnet: snap.magnet
+          magnet: this.links.storedMagnet(snap)
         }
       };
       this.links.add(arrow, SIDE_START, snap.id, snap.type, snap.magnet);

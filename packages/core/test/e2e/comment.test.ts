@@ -713,11 +713,14 @@ describe("Comments", () => {
       Math.hypot(a[0] - b[0], a[1] - b[1]) < d;
     for (const state of [during, after]) {
       expect(state.plain).toEqual(before.plain);
-      expect(state.comment).toEqual(before.comment);
-      expect(state.connector[0]).toEqual(before.connector[0]);
       // Its segment of the drawn outline bends a little with the moved
       // neighbouring vertex; the end follows it, nothing more.
       expect(near(state.connector[1], before.connector[1], 5)).toBe(true);
+      // And the rigid comment with it, by just as much.
+      const dx = state.connector[1][0] - before.connector[1][0];
+      const dy = state.connector[1][1] - before.connector[1][1];
+      expect(state.comment[0]).toBeCloseTo(before.comment[0] + dx, 6);
+      expect(state.comment[1]).toBeCloseTo(before.comment[1] + dy, 6);
     }
 
     await session.page.evaluate(() => editor.undo());
@@ -726,6 +729,144 @@ describe("Comments", () => {
     expect(undone.plain).toEqual(before.plain);
     expect(undone.comment).toEqual(before.comment);
     expect(near(undone.connector[1], before.connector[1], 1e-6)).toBe(true);
+  }, 15000);
+
+  it("should carry a rigid comment along when its connector's end follows a reshaped polygon", async () => {
+    const pos = await session.page.evaluate(() => {
+      editor.add(
+        createPolygon(
+          [
+            [
+              [80, -100],
+              [130, -100],
+              [130, -50],
+              [80, -50],
+              [80, -100]
+            ]
+          ],
+          { id: "poly1" }
+        )
+      );
+      editor.unselect();
+      editor.enableCommentDrawing({
+        offsetX: 50,
+        offsetY: -50,
+        ...demoStyles.comment
+      });
+      return screenToPage({ x: 105, y: -75 });
+    });
+    // The connector's end snaps onto the top of the outline.
+    await drawComment(session, pos, "note");
+    await session.page.waitForTimeout(150);
+
+    const positions = () =>
+      session.page.evaluate(() => {
+        const st = (
+          editor as unknown as {
+            store: { getState: () => { liveUpdates: Record<string, any> } };
+          }
+        ).store.getState();
+        const coords = (type: string) => {
+          const f = editor
+            .getAnnotations()
+            .features.find((f: any) => f.properties.type === type) as any;
+          return (st.liveUpdates[f.id]?.geometry ?? f.geometry).coordinates;
+        };
+        return { connector: coords("arrow"), comment: coords("comment") };
+      });
+    const before = await positions();
+
+    // The top-right vertex ends the top segment, which the end is on.
+    const { from, to } = await session.page.evaluate(() => {
+      editor.select("poly1");
+      return {
+        from: screenToPage({ x: 130, y: -100 }),
+        to: screenToPage({ x: 170, y: -130 })
+      };
+    });
+    await session.page.waitForTimeout(150);
+    await session.page.mouse.move(from.x, from.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(to.x, to.y, { steps: 10 });
+    const during = await positions();
+    await session.page.mouse.up();
+    await session.page.waitForTimeout(150);
+    const after = await positions();
+
+    for (const state of [during, after]) {
+      const dx = state.connector[1][0] - before.connector[1][0];
+      const dy = state.connector[1][1] - before.connector[1][1];
+      expect(Math.hypot(dx, dy)).toBeGreaterThan(1);
+      // The whole callout moved with the end: no stretched connector.
+      expect(state.comment[0]).toBeCloseTo(before.comment[0] + dx, 6);
+      expect(state.comment[1]).toBeCloseTo(before.comment[1] + dy, 6);
+      expect(state.connector[0][0]).toBeCloseTo(before.connector[0][0] + dx, 6);
+      expect(state.connector[0][1]).toBeCloseTo(before.connector[0][1] + dy, 6);
+    }
+  }, 15000);
+
+  it("should keep a drawn arrow's start on its polygon when the polygon moves", async () => {
+    const from = await session.page.evaluate(() => {
+      editor.add(
+        createPolygon(
+          [
+            [
+              [80, -100],
+              [130, -100],
+              [130, -50],
+              [80, -50],
+              [80, -100]
+            ]
+          ],
+          { id: "poly1" }
+        )
+      );
+      editor.unselect();
+      editor.enableArrowDrawing(demoStyles.arrow);
+      return screenToPage({ x: 105, y: -75 });
+    });
+    // Starts inside the polygon, so the start snaps onto its outline.
+    await session.page.mouse.move(from.x, from.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(from.x + 120, from.y + 60, { steps: 10 });
+    await session.page.mouse.up();
+    await session.page.waitForTimeout(150);
+
+    const arrowStart = () =>
+      session.page.evaluate(() => {
+        const features = editor.getAnnotations().features as any[];
+        const arrow = features.find((f) => f.properties.type === "arrow");
+        const polygon = features.find((f) => f.id === "poly1");
+        return {
+          start: arrow.geometry.coordinates[0],
+          link: arrow.properties.link?.start?.type ?? null,
+          vertex: polygon.geometry.coordinates[0][0]
+        };
+      });
+    const before = await arrowStart();
+    expect(before.link).toBe("polygon");
+
+    // Move the polygon.
+    const drag = await session.page.evaluate(() => {
+      editor.select("poly1");
+      return {
+        from: screenToPage({ x: 95, y: -60 }),
+        to: screenToPage({ x: 135, y: -100 })
+      };
+    });
+    await session.page.waitForTimeout(150);
+    await session.page.mouse.move(drag.from.x, drag.from.y);
+    await session.page.mouse.down();
+    await session.page.mouse.move(drag.to.x, drag.to.y, { steps: 10 });
+    await session.page.mouse.up();
+    await session.page.waitForTimeout(150);
+
+    const after = await arrowStart();
+    const dx = after.vertex[0] - before.vertex[0];
+    const dy = after.vertex[1] - before.vertex[1];
+    expect(Math.hypot(dx, dy)).toBeGreaterThan(10);
+    expect(after.start[0]).toBeCloseTo(before.start[0] + dx, 6);
+    expect(after.start[1]).toBeCloseTo(before.start[1] + dy, 6);
   }, 15000);
 
   // Regression test: exporting a polygon-attached comment and re-importing

@@ -1,5 +1,5 @@
 import type { EdgeId, Ogma, Point } from "@linkurious/ogma";
-import { Snapping } from "../snapping";
+import { Snapping, type Snap } from "../snapping";
 import { getRigidFollowComment, translateComment } from "../comment/follow";
 import { LinkGeometry } from "./geometry";
 import {
@@ -14,7 +14,7 @@ import {
   type OutlinePosition
 } from "../snapping/polygon";
 import { LinkSync } from "./sync";
-import { SIDE_START } from "../../constants";
+import { SIDE_START, TARGET_TYPES } from "../../constants";
 import { Store } from "../../store";
 import type {
   Arrow,
@@ -28,6 +28,7 @@ import type {
   Comment,
   Polygon
 } from "../../types";
+import { isPolygon } from "../../types";
 import { getPolygonBounds, updateBbox } from "../../utils/utils";
 import { add } from "../../utils/vec";
 
@@ -250,13 +251,16 @@ export class Links {
    */
   public followPolygonReshape(polygon: Polygon, anchors: PolygonAnchors) {
     const state = this.store.getState();
-    const arrows = new Map<Id, Arrow>();
+    // Built from the committed features, like updateLinkedArrowsDuringDrag:
+    // every frame recomputes from the drag's start.
+    const updates: Record<Id, DeepPartial<Annotation>> = {};
+    const rigid: { comment: Comment; delta: Point }[] = [];
     for (const [linkId, anchor] of anchors) {
       const link = this.registry.links.get(linkId);
       if (!link || link.target !== polygon.id) continue;
       const arrow =
-        arrows.get(link.arrow) ??
-        (state.getMergedFeature(link.arrow) as Arrow | undefined);
+        (updates[link.arrow] as Arrow | undefined) ??
+        (state.getFeature(link.arrow) as Arrow | undefined);
       const stored = arrow?.properties.link?.[link.side];
       if (!arrow || !stored) continue;
       const point =
@@ -281,13 +285,58 @@ export class Links {
         }
       } as Arrow;
       updateBbox(updated);
-      arrows.set(arrow.id, updated);
+      updates[arrow.id] = updated;
+      this.updatedItems.add(arrow.id);
+
+      // A rigid comment on the arrow's other end moves with this end, as
+      // when its target is dragged (see updateLinkedArrowsDuringDrag).
+      const delta = {
+        x: point.x - anchor.point.x,
+        y: point.y - anchor.point.y
+      };
+      const comment = getRigidFollowComment(
+        this.registry.links,
+        this.registry.linksByArrowId,
+        this.store,
+        arrow.id,
+        link
+      );
+      if (comment && (delta.x !== 0 || delta.y !== 0))
+        rigid.push({ comment, delta });
     }
-    for (const arrow of arrows.values())
-      state.applyLiveUpdate(arrow.id, {
-        properties: arrow.properties,
-        geometry: arrow.geometry
-      });
+    const reshaped = new Map(
+      Object.keys(updates).map((id) => [id, updates[id] as Arrow])
+    );
+    const visited = new Set<Id>([polygon.id]);
+    for (const { comment, delta } of rigid) {
+      if (visited.has(comment.id)) continue;
+      translateComment(comment, delta, updates, this.updatedItems);
+      // Its arrows (this one's comment end included) move with it.
+      this._collectLinkedArrowUpdates(comment.id, delta, updates, visited);
+    }
+    // That cascade stages only an arrow's geometry, built on the staged one:
+    // keep the updated magnets staged above.
+    for (const [id, arrow] of reshaped) {
+      const geometry = (updates[id] as Arrow).geometry;
+      if (geometry === arrow.geometry) continue;
+      const merged = { ...arrow, geometry } as Arrow;
+      updateBbox(merged);
+      updates[id] = merged;
+    }
+    state.applyLiveUpdates(updates);
+  }
+
+  /**
+   * The magnet to store in an arrow's `properties.link` for `snap`:
+   * `snap.magnet` is an absolute point, a polygon link's stored magnet is
+   * relative to the polygon's bbox (see LinkIndex.add).
+   */
+  public storedMagnet(snap: Snap): Point {
+    if (snap.type !== TARGET_TYPES.POLYGON) return snap.magnet;
+    const polygon = this.store.getState().getMergedFeature(snap.id);
+    return polygon && isPolygon(polygon)
+      ? toPolygonMagnet(polygon, snap.magnet)
+      : snap.magnet;
   }
 
   public add(
