@@ -1,10 +1,20 @@
 import type { EdgeId, Ogma, Point } from "@linkurious/ogma";
-import { Snapping } from "../snapping";
+import { Snapping, type Snap } from "../snapping";
 import { getRigidFollowComment, translateComment } from "../comment/follow";
 import { LinkGeometry } from "./geometry";
-import { LinkIndex, type LinksByArrowId, type MagnetSource } from "./registry";
+import {
+  LinkIndex,
+  toPolygonMagnet,
+  type LinksByArrowId,
+  type MagnetSource
+} from "./registry";
+import {
+  locateOnPolygonOutline,
+  pointOnPolygonOutline,
+  type OutlinePosition
+} from "../snapping/polygon";
 import { LinkSync } from "./sync";
-import { SIDE_END, SIDE_START } from "../../constants";
+import { SIDE_START, TARGET_TYPES } from "../../constants";
 import { Store } from "../../store";
 import type {
   Arrow,
@@ -15,12 +25,20 @@ import type {
   Text,
   Annotation,
   DeepPartial,
-  Comment
+  Comment,
+  Polygon
 } from "../../types";
-import { isBox, isText, isPolygon, isComment } from "../../types";
+import { isPolygon } from "../../types";
+import { getPolygonBounds, updateBbox } from "../../utils/utils";
 import { add } from "../../utils/vec";
 
 export type { MagnetSource } from "./registry";
+
+/** See {@link Links.capturePolygonAnchors}. Keyed by link id. */
+export type PolygonAnchors = Map<
+  Id,
+  { point: Point; onOutline: OutlinePosition | null }
+>;
 
 /**
  * Orchestrates linking between annotation arrows and the things they attach
@@ -31,7 +49,7 @@ export type { MagnetSource } from "./registry";
  * - {@link LinkSync}: reacts to Ogma node/edge/zoom changes and schedules commits
  *
  * `Links` itself owns the interactive-drag cascade
- * ({@link updateLinkedArrowsDuringDrag}, {@link snapLinkedArrowsDuringDrag})
+ * ({@link updateLinkedArrowsDuringDrag}, {@link followPolygonReshape})
  * and wires the registry to store `features` changes - the two concerns
  * that need direct access to more than one collaborator at once.
  *
@@ -46,18 +64,17 @@ export class Links {
   private geometry: LinkGeometry;
   private sync: LinkSync;
   private store: Store;
-  private snapping: Snapping;
   private updatedItems = new Set<Id>();
 
   constructor(
     ogma: Ogma,
-    snapping: Snapping,
+    // No longer used: kept so the constructor's signature doesn't change.
+    _snapping: Snapping,
     store: Store,
     onLinkCreated?: (arrow: Arrow, link: Link) => void,
     onUnlink?: (arrow: Arrow, link: Link) => void
   ) {
     this.store = store;
-    this.snapping = snapping;
     this.registry = new LinkIndex(ogma, store, onLinkCreated, onUnlink);
     this.geometry = new LinkGeometry(ogma, store);
     this.sync = new LinkSync(
@@ -199,63 +216,128 @@ export class Links {
     }
   }
 
-  public snapLinkedArrowsDuringDrag(
-    annotationId: Id,
-    liveUpdates?: Record<Id, DeepPartial<Annotation>>
-  ) {
+  /**
+   * Where the arrows linked to `polygon` are attached, for
+   * {@link followPolygonReshape}: each end's point, and its place on the
+   * polygon's drawn outline if it lies on it.
+   */
+  public capturePolygonAnchors(polygon: Polygon): PolygonAnchors {
     const state = this.store.getState();
-    let annotation = state.getFeature(annotationId);
-    if (!annotation) return;
-    const updates = state.liveUpdates[annotationId];
-    annotation = updates
-      ? { ...annotation, ...(updates as Annotation) }
-      : annotation;
-    const links = this.registry.annotationToLink.get(annotationId);
-
-    if (!links) return;
-    for (const linkId of links) {
+    const anchors: PolygonAnchors = new Map();
+    const bbox = getPolygonBounds(polygon);
+    const tolerance = 1e-6 * Math.max(1, bbox[2] - bbox[0], bbox[3] - bbox[1]);
+    for (const linkId of this.registry.annotationToLink.get(polygon.id) ?? []) {
       const link = this.registry.links.get(linkId);
-      if (!link) continue;
-
-      let arrow = state.getFeature(link.arrow) as Arrow;
-      const arrowUpdates = state.liveUpdates[arrow.id];
-      arrow = arrowUpdates ? { ...arrow, ...(arrowUpdates as Arrow) } : arrow;
-      const position =
+      const arrow = link && (state.getMergedFeature(link.arrow) as Arrow);
+      if (!arrow) continue;
+      const [x, y] =
         arrow.geometry.coordinates[link.side === SIDE_START ? 0 : 1];
-      const point = {
-        x: position[0],
-        y: position[1]
-      };
-      let snap;
-      if (isText(annotation) || isComment(annotation) || isBox(annotation)) {
-        snap = this.snapping.snapToText(point, [annotation as Text]);
-      } else if (isPolygon(annotation)) {
-        snap = this.snapping.snapToPolygon(point, [annotation]);
-      }
-      if (!snap) continue;
-      const newEndPoint = snap.point;
-      const updatedGeometry = {
-        ...arrow.geometry,
-        coordinates: arrow.geometry.coordinates.map((coord, idx) => {
-          if (
-            (link.side === SIDE_START && idx === 0) ||
-            (link.side === SIDE_END && idx === 1)
-          )
-            return [newEndPoint.x, newEndPoint.y];
-
-          return [...coord];
-        })
-      };
-      if (liveUpdates) {
-        liveUpdates[arrow.id] = {
-          geometry: updatedGeometry
-        } as Partial<Arrow>;
-      } else {
-        state.applyLiveUpdate(arrow.id, {
-          geometry: updatedGeometry
-        } as Partial<Arrow>);
-      }
+      const point = { x, y };
+      anchors.set(linkId, {
+        point,
+        onOutline: locateOnPolygonOutline(point, polygon, tolerance)
+      });
     }
+    return anchors;
+  }
+
+  /**
+   * Keeps the arrows linked to a polygon attached where they were while it
+   * is reshaped (`polygon` is its new shape; `anchors` were captured before):
+   * an end on the outline stays at the same place along its curve segment,
+   * so only ends next to a moved vertex move; any other end stays put. Their
+   * stored magnets, relative to the polygon's bbox, are updated to match, or
+   * the next refresh would move every end the bbox change shifts.
+   */
+  public followPolygonReshape(polygon: Polygon, anchors: PolygonAnchors) {
+    const state = this.store.getState();
+    // Built from the committed features, like updateLinkedArrowsDuringDrag:
+    // every frame recomputes from the drag's start.
+    const updates: Record<Id, DeepPartial<Annotation>> = {};
+    const rigid: { comment: Comment; delta: Point }[] = [];
+    for (const [linkId, anchor] of anchors) {
+      const link = this.registry.links.get(linkId);
+      if (!link || link.target !== polygon.id) continue;
+      const arrow =
+        (updates[link.arrow] as Arrow | undefined) ??
+        (state.getFeature(link.arrow) as Arrow | undefined);
+      const stored = arrow?.properties.link?.[link.side];
+      if (!arrow || !stored) continue;
+      const point =
+        (anchor.onOutline &&
+          pointOnPolygonOutline(polygon, anchor.onOutline)) ||
+        anchor.point;
+      const index = link.side === SIDE_START ? 0 : 1;
+      const updated = {
+        ...arrow,
+        properties: {
+          ...arrow.properties,
+          link: {
+            ...arrow.properties.link,
+            [link.side]: { ...stored, magnet: toPolygonMagnet(polygon, point) }
+          }
+        },
+        geometry: {
+          ...arrow.geometry,
+          coordinates: arrow.geometry.coordinates.map((coord, i) =>
+            i === index ? [point.x, point.y] : [...coord]
+          )
+        }
+      } as Arrow;
+      updateBbox(updated);
+      updates[arrow.id] = updated;
+      this.updatedItems.add(arrow.id);
+
+      // A rigid comment on the arrow's other end moves with this end, as
+      // when its target is dragged (see updateLinkedArrowsDuringDrag).
+      const delta = {
+        x: point.x - anchor.point.x,
+        y: point.y - anchor.point.y
+      };
+      const comment = getRigidFollowComment(
+        this.registry.links,
+        this.registry.linksByArrowId,
+        this.store,
+        arrow.id,
+        link
+      );
+      // Staged even when it's back where it started: an earlier frame of
+      // this drag may have moved it, and that overlay would stay otherwise.
+      if (comment) rigid.push({ comment, delta });
+    }
+    const reshaped = new Map(
+      Object.keys(updates).map((id) => [id, updates[id] as Arrow])
+    );
+    const visited = new Set<Id>([polygon.id]);
+    for (const { comment, delta } of rigid) {
+      if (visited.has(comment.id)) continue;
+      translateComment(comment, delta, updates, this.updatedItems);
+      // Its arrows (this one's comment end included) move with it.
+      this._collectLinkedArrowUpdates(comment.id, delta, updates, visited);
+    }
+    // That cascade stages only an arrow's geometry, built on the staged one:
+    // keep the updated magnets staged above.
+    for (const [id, arrow] of reshaped) {
+      const geometry = (updates[id] as Arrow).geometry;
+      if (geometry === arrow.geometry) continue;
+      const merged = { ...arrow, geometry } as Arrow;
+      updateBbox(merged);
+      updates[id] = merged;
+    }
+    state.applyLiveUpdates(updates);
+  }
+
+  /**
+   * The magnet to store in an arrow's `properties.link` for `snap`:
+   * `snap.magnet` is an absolute point, a polygon link's stored magnet is
+   * relative to the polygon's bbox (see LinkIndex.add).
+   */
+  public storedMagnet(snap: Snap): Point {
+    if (snap.type !== TARGET_TYPES.POLYGON) return snap.magnet;
+    const polygon = this.store.getState().getMergedFeature(snap.id);
+    return polygon && isPolygon(polygon)
+      ? toPolygonMagnet(polygon, snap.magnet)
+      : snap.magnet;
   }
 
   public add(
