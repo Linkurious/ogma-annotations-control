@@ -301,8 +301,9 @@ export class Links {
         arrow.id,
         link
       );
-      if (comment && (delta.x !== 0 || delta.y !== 0))
-        rigid.push({ comment, delta });
+      // Staged even when it's back where it started: an earlier frame of
+      // this drag may have moved it, and that overlay would stay otherwise.
+      if (comment) rigid.push({ comment, delta });
     }
     const reshaped = new Map(
       Object.keys(updates).map((id) => [id, updates[id] as Arrow])

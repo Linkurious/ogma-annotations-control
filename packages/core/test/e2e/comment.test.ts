@@ -803,6 +803,39 @@ describe("Comments", () => {
       expect(state.connector[0][0]).toBeCloseTo(before.connector[0][0] + dx, 6);
       expect(state.connector[0][1]).toBeCloseTo(before.connector[0][1] + dy, 6);
     }
+
+    // A reshape frame that moves the end, then one back to the shape the
+    // drag started from: the comment comes back too, instead of keeping the
+    // earlier frame's offset. Driven directly, so the shape is exactly the
+    // starting one again.
+    const back = await session.page.evaluate(() => {
+      const internals = editor as unknown as {
+        links: {
+          capturePolygonAnchors: (p: unknown) => unknown;
+          followPolygonReshape: (p: unknown, a: unknown) => void;
+        };
+        store: { getState: () => { liveUpdates: Record<string, any> } };
+      };
+      const features = editor.getAnnotations().features as any[];
+      const polygon = features.find((f) => f.id === "poly1");
+      const comment = features.find((f) => f.properties.type === "comment");
+      const anchors = internals.links.capturePolygonAnchors(polygon);
+      const reshaped = structuredClone(polygon);
+      reshaped.geometry.coordinates[0][1] = [
+        reshaped.geometry.coordinates[0][1][0] + 30,
+        reshaped.geometry.coordinates[0][1][1] - 30
+      ];
+      internals.links.followPolygonReshape(reshaped, anchors);
+      const live = () =>
+        internals.store.getState().liveUpdates[comment.id]?.geometry
+          ?.coordinates ?? comment.geometry.coordinates;
+      const moved = live();
+      internals.links.followPolygonReshape(polygon, anchors);
+      return { moved, back: live(), start: comment.geometry.coordinates };
+    });
+    expect(back.moved).not.toEqual(back.start);
+    expect(back.back[0]).toBeCloseTo(back.start[0], 6);
+    expect(back.back[1]).toBeCloseTo(back.start[1], 6);
   }, 15000);
 
   it("should keep a drawn arrow's start on its polygon when the polygon moves", async () => {
