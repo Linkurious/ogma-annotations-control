@@ -15,17 +15,19 @@ import {
 } from "../utils/utils";
 import { getPlainText, resolveAuthorStyle } from "./shapes/text";
 
-// On-screen font sizes the card keeps to (px), whatever the zoom: it's for
-// reading, unlike a note that is only cut short at this zoom.
+// Font sizes the card keeps to (px), so a note with a tiny or huge font
+// still gets a readable card.
 const MIN_FONT_SIZE = 12;
 const MAX_FONT_SIZE = 24;
+/** The card's narrowest width, in pixels, for very narrow boxes. */
+const MIN_CARD_WIDTH = 120;
 
 // Markdown links first (groups 1-2: label, url), then bare URLs (group 3).
 const LINKS_SOURCE = `${createMarkdownLinkPattern().source}|${createUrlPattern().source}`;
 
 /**
  * The full text of a text annotation whose box cuts it short, in a card
- * below the box: opened by clicking the eye icon that ends the shortened text
+ * below the box: opened by clicking the eye icon in the corner of the box
  * (see TEXT_MORE_CLASS), closed by clicking it again, clicking elsewhere,
  * Escape, or a change to the annotation.
  */
@@ -70,6 +72,8 @@ export class TextPreview {
     if (!annotation || !isText(annotation)) return;
     this.close();
     this.openId = annotation.id;
+    // The renderer closes the note's eye icon.
+    this.store.setState({ previewedFeature: annotation.id });
 
     const card = document.createElement("div");
     card.className = "ogma-annotation-text-preview";
@@ -81,7 +85,8 @@ export class TextPreview {
       card.addEventListener(type, (e) => e.stopPropagation())
     );
 
-    // The note's own look, at a readable size.
+    // The note's own look, at a readable size. Its size at zoom 1, not on
+    // screen: the card keeps one size whatever the zoom.
     const style = annotation.properties.style || {};
     const {
       font = defaultTextStyle.font,
@@ -89,14 +94,10 @@ export class TextPreview {
       color = defaultTextStyle.color,
       background = defaultTextStyle.background
     } = style;
-    const zoom =
-      (style.fixedSize ?? defaultTextStyle.fixedSize)
-        ? 1
-        : this.ogma.view.getZoom();
-    const screenSize = (size: number) =>
-      `${Math.min(Math.max(size * zoom, MIN_FONT_SIZE), MAX_FONT_SIZE)}px`;
+    const readableSize = (size: number) =>
+      `${Math.min(Math.max(size, MIN_FONT_SIZE), MAX_FONT_SIZE)}px`;
     card.style.fontFamily = font!;
-    card.style.fontSize = screenSize(
+    card.style.fontSize = readableSize(
       getEffectiveFontSize(fontSize, style.fontScale)
     );
     card.style.fontWeight = style.fontWeight === "bold" ? "bold" : "normal";
@@ -119,7 +120,7 @@ export class TextPreview {
       const line = document.createElement("div");
       line.className = "ogma-annotation-text-preview-author";
       line.style.fontFamily = authorStyle.font;
-      line.style.fontSize = screenSize(
+      line.style.fontSize = readableSize(
         getEffectiveFontSize(authorStyle.fontSize, undefined)
       );
       line.style.fontWeight = authorStyle.fontWeight;
@@ -128,8 +129,9 @@ export class TextPreview {
       card.appendChild(line);
     }
 
-    const { width } = this.screenBox(annotation);
-    card.style.minWidth = `${Math.min(Math.max(width, 160), 320)}px`;
+    // As wide as the box at zoom 1, down to a readable minimum.
+    const { width } = getTextSize(annotation);
+    card.style.width = `${Math.max(width, MIN_CARD_WIDTH)}px`;
 
     this.anchor.replaceChildren(card);
     this.overlay = this.ogma.layers.addOverlay(
@@ -148,6 +150,7 @@ export class TextPreview {
   close() {
     if (this.openId === null) return;
     this.openId = null;
+    this.store.setState({ previewedFeature: null });
     this.openingClick = null;
     this.overlay?.destroy();
     this.overlay = null;

@@ -90,6 +90,8 @@ export interface AnnotationState {
   liveUpdates: Record<Id, Partial<Annotation>>;
   isDragging: boolean;
   hoveredFeature: Id | null;
+  /** The text annotation whose full text TextPreview shows, if any. */
+  previewedFeature: Id | null;
   hoveringHandle: boolean;
   hoveredHandle: -1 | number;
   selectedFeatures: Set<Id>;
@@ -197,6 +199,7 @@ export const createStore = (initialOptions?: Partial<ControllerOptions>) => {
           hoveringHandle: false,
           hoveredHandle: -1,
           hoveredFeature: null,
+          previewedFeature: null,
           selectedFeatures: new Set(),
           lastChangedFeatures: [],
           drawingFeature: null,

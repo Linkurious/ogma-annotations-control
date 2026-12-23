@@ -459,58 +459,77 @@ export function getPlainText(annotation: Text): string {
   return `${content}\n— ${plain(author)}`;
 }
 
-/** Space between the last words of shortened content and the eye icon,
- * in ems. */
+/** Space kept between text and the eye icon, in ems of the icon. */
 const MORE_ICON_GAP = 0.3;
 
 /**
- * `text` (one wrapped line) cut back to the words that still fit `maxWidth`
- * once the eye icon, `iconSize` wide, follows them on the same line, with
- * the width those words take.
+ * The first wrapped line of `text`, kept clear of the eye icon (`iconSize`
+ * wide) at its right: whole if it fits there and `cut` is false, else cut
+ * back to the words that fit followed by "…".
  */
 function fitBeforeMoreMarker(
   text: string,
   fontString: string,
   maxWidth: number,
   lineHeight: number,
-  iconSize: number
-): { text: string; width: number } {
+  iconSize: number,
+  cut: boolean
+): string {
   const options = { whiteSpace: "pre-wrap", wordBreak: "normal" } as const;
+  const firstLine = (value: string, room: number) =>
+    room > 0
+      ? layoutWithLines(
+          prepareWithSegments(value, fontString, options),
+          room,
+          lineHeight
+        ).lines
+      : [];
   const room = maxWidth - iconSize * (1 + MORE_ICON_GAP);
-  if (room <= 0) return { text: "", width: 0 };
-  const fitted =
-    layoutWithLines(
-      prepareWithSegments(text, fontString, options),
-      room,
-      lineHeight
-    ).lines[0]?.text.trimEnd() ?? "";
-  if (!fitted) return { text: "", width: 0 };
-  const width =
-    layoutWithLines(
-      prepareWithSegments(fitted, fontString, options),
-      Number.MAX_SAFE_INTEGER,
-      lineHeight
-    ).lines[0]?.width ?? 0;
-  return { text: fitted, width };
+  const lines = firstLine(text, room);
+  if (!cut && lines.length === 1) return lines[0].text;
+  const ellipsisWidth = firstLine("…", Number.MAX_SAFE_INTEGER)[0]?.width ?? 0;
+  const kept = firstLine(text, room - ellipsisWidth)[0]?.text.trimEnd() ?? "";
+  return kept + "…";
 }
 
+/** The icon's strokes, on a 24x24 grid: an open eye while the full text
+ * is hidden, a closed one (lid and lashes) while TextPreview shows it. */
+const OPEN_EYE = [
+  "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z",
+  "M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"
+];
+const CLOSED_EYE = [
+  "M2 10s3.5 6 10 6 10-6 10-6",
+  "M5 13.5 3 16",
+  "M9.5 15.5 9 18.5",
+  "M14.5 15.5 15 18.5",
+  "M19 13.5 21 16"
+];
+
 /**
- * The clickable eye icon that ends shortened content - see TEXT_MORE_CLASS.
- * A group of its own rather than a tspan, since a `<text>` can't hold
- * shapes: `size` square, its top-left corner at (`x`, `y`). It is stroked
- * in the link color (`currentColor`, set by .ogma-annotation-link), and a
- * transparent square makes all of it clickable, not just the strokes.
+ * The clickable eye icon in the bottom-right corner of a box that shows
+ * less than all of its text - see TEXT_MORE_CLASS. A group of shapes:
+ * `size` square, its top-left corner at (`x`, `y`); closed while
+ * TextPreview shows the full text (`open`). It is stroked in
+ * `currentColor` (gray, see .ogma-annotation-text-more), and a transparent
+ * square makes all of it clickable, not just the strokes.
  */
-function createMoreMarker(x: number, y: number, size: number): SVGGElement {
+function createMoreMarker(
+  x: number,
+  y: number,
+  size: number,
+  open: boolean
+): SVGGElement {
+  const label = open ? "Hide the full text" : "Show the full text";
   const marker = createSVGElement<SVGGElement>("g");
   marker.setAttribute("class", `${ANNOTATION_LINK_CLASS} ${TEXT_MORE_CLASS}`);
   marker.setAttribute("role", "button");
-  marker.setAttribute("aria-label", "Show the full text");
-  // Drawn on a 24x24 grid.
+  marker.setAttribute("aria-label", label);
+  marker.setAttribute("aria-expanded", `${open}`);
   marker.setAttribute("transform", `translate(${x}, ${y}) scale(${size / 24})`);
 
   const title = createSVGElement<SVGTitleElement>("title");
-  title.textContent = "Show the full text";
+  title.textContent = label;
   marker.appendChild(title);
 
   const hit = createSVGElement<SVGRectElement>("rect");
@@ -519,19 +538,15 @@ function createMoreMarker(x: number, y: number, size: number): SVGGElement {
   hit.setAttribute("fill", "transparent");
   marker.appendChild(hit);
 
-  const eye = createSVGElement<SVGPathElement>("path");
-  eye.setAttribute("d", "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z");
-  const pupil = createSVGElement<SVGCircleElement>("circle");
-  pupil.setAttribute("cx", "12");
-  pupil.setAttribute("cy", "12");
-  pupil.setAttribute("r", "3");
-  for (const shape of [eye, pupil]) {
-    shape.setAttribute("fill", "none");
-    shape.setAttribute("stroke", "currentColor");
-    shape.setAttribute("stroke-width", "2");
-    shape.setAttribute("stroke-linecap", "round");
-    shape.setAttribute("stroke-linejoin", "round");
-    marker.appendChild(shape);
+  for (const d of open ? CLOSED_EYE : OPEN_EYE) {
+    const stroke = createSVGElement<SVGPathElement>("path");
+    stroke.setAttribute("d", d);
+    stroke.setAttribute("fill", "none");
+    stroke.setAttribute("stroke", "currentColor");
+    stroke.setAttribute("stroke-width", "2");
+    stroke.setAttribute("stroke-linecap", "round");
+    stroke.setAttribute("stroke-linejoin", "round");
+    marker.appendChild(stroke);
   }
   return marker;
 }
@@ -634,6 +649,15 @@ function drawContent(
   const content = annotation.properties.content || "";
   let shortened = content.length > 0 && contentTooSmall;
 
+  // Laid out first and drawn last: whether the box shows less than all of
+  // the text - and so whether the eye icon needs room - depends on both.
+  let contentLayout:
+    | {
+        visibleLines: { text: string }[];
+        linkMatcher: LinkMatcher;
+        cut: boolean;
+      }
+    | undefined;
   if (content.length > 0 && !contentTooSmall) {
     // Markdown links are substituted with their (glued) label before this
     // ever reaches pretext - see extractMarkdownLinks - so word-wrap can't
@@ -652,27 +676,85 @@ function drawContent(
 
     const cut = lines.length > maxLineCount && visibleLines.length > 0;
     shortened ||= cut;
-    // On screen an eye icon ends the last line, so the line gives up the
-    // words it needs; an export has nothing to click, so it keeps a plain "…".
-    let lastLineWidth = 0;
-    if (cut) {
-      const last = visibleLines[visibleLines.length - 1];
-      if (isExporting) {
-        visibleLines[visibleLines.length - 1] = {
-          ...last,
-          text: last.text.trimEnd() + "…"
-        };
-      } else {
-        const fitted = fitBeforeMoreMarker(
-          last.text,
-          fontString,
-          maxWidth,
-          lineHeight,
-          effectiveFontSize
-        );
-        visibleLines[visibleLines.length - 1] = { ...last, text: fitted.text };
-        lastLineWidth = fitted.width;
+    contentLayout = { visibleLines, linkMatcher, cut };
+  }
+
+  let authorLayout:
+    | {
+        text: string;
+        fullText: string;
+        fontString: string;
+        linkMatcher: LinkMatcher;
       }
+    | undefined;
+  if (renderAuthorLine && resolvedAuthorStyle) {
+    const authorFontString =
+      `${resolvedAuthorStyle.fontWeight === "bold" ? "bold " : ""}${authorFontSize}px ${resolvedAuthorStyle.font}`.replace(
+        /(px)+/g,
+        "px"
+      );
+    const { measureText: authorMeasureText, links: authorLinks } =
+      extractMarkdownLinks(authorText!);
+    const truncatedAuthor = truncateToOneLine(
+      authorMeasureText,
+      authorFontString,
+      maxWidth
+    );
+    shortened ||= truncatedAuthor !== authorMeasureText;
+    authorLayout = {
+      text: truncatedAuthor,
+      fullText: authorMeasureText,
+      fontString: authorFontString,
+      linkMatcher: buildLinkMatcher(authorLinks)
+    };
+  }
+
+  // On screen, a box that shows less than all of its text gets the eye icon
+  // in its bottom-right corner: on the author line when there is one, at
+  // its size, else on the content's last line. That line gives up the words
+  // it needs for it. Cut text ends with "…" either way.
+  const showIcon = shortened && !isExporting;
+  const iconSize = authorLayout ? authorFontSize : effectiveFontSize;
+  // Relative to the box's top edge: centered on the author line, or in the
+  // corner of the padding.
+  const iconTop = authorLayout
+    ? height - padding - authorLineHeight + (authorLineHeight - iconSize) / 2
+    : height - padding - iconSize;
+  if (showIcon && authorLayout) {
+    authorLayout.text = fitBeforeMoreMarker(
+      authorLayout.fullText,
+      authorLayout.fontString,
+      maxWidth,
+      authorLineHeight,
+      iconSize,
+      false
+    );
+  }
+
+  if (contentLayout) {
+    const { visibleLines, linkMatcher, cut } = contentLayout;
+    const lastIndex = visibleLines.length - 1;
+    const last = visibleLines[lastIndex];
+    if (cut) {
+      // Ends with "…"; on screen, clear of the eye icon when it reaches
+      // down into this line.
+      const nextToIcon =
+        showIcon &&
+        !authorLayout &&
+        padding + (lastIndex + 1) * lineHeight > iconTop;
+      visibleLines[lastIndex] = {
+        ...last,
+        text: nextToIcon
+          ? fitBeforeMoreMarker(
+              last.text,
+              fontString,
+              maxWidth,
+              lineHeight,
+              iconSize,
+              true
+            )
+          : last.text.trimEnd() + "…"
+      };
     }
 
     const textEl = createSVGElement<SVGTextElement>("text");
@@ -702,39 +784,9 @@ function drawContent(
     });
 
     parent.appendChild(textEl);
-
-    if (cut && !isExporting) {
-      const lastIndex = visibleLines.length - 1;
-      const iconSize = effectiveFontSize;
-      const gap = lastLineWidth ? iconSize * MORE_ICON_GAP : 0;
-      parent.appendChild(
-        createMoreMarker(
-          x + padding + lastLineWidth + gap,
-          // Centered on the last line.
-          y + padding + lastIndex * lineHeight + (lineHeight - iconSize) / 2,
-          iconSize
-        )
-      );
-    }
   }
 
-  if (renderAuthorLine && resolvedAuthorStyle) {
-    const authorFontString =
-      `${resolvedAuthorStyle.fontWeight === "bold" ? "bold " : ""}${authorFontSize}px ${resolvedAuthorStyle.font}`.replace(
-        /(px)+/g,
-        "px"
-      );
-    const maxAuthorWidth = width - padding * 2;
-    const { measureText: authorMeasureText, links: authorLinks } =
-      extractMarkdownLinks(authorText!);
-    const authorLinkMatcher = buildLinkMatcher(authorLinks);
-    const truncatedAuthor = truncateToOneLine(
-      authorMeasureText,
-      authorFontString,
-      maxAuthorWidth
-    );
-    shortened ||= truncatedAuthor !== authorMeasureText;
-
+  if (authorLayout && resolvedAuthorStyle) {
     const authorEl = createSVGElement<SVGTextElement>("text");
     authorEl.setAttribute("font-size", `${authorFontSize}`);
     authorEl.setAttribute("font-family", resolvedAuthorStyle.font);
@@ -753,12 +805,22 @@ function drawContent(
     tspan.setAttribute("x", "0");
     tspan.setAttribute(
       "dy",
-      `${firstLineDy(authorFontString, authorLineHeight)}`
+      `${firstLineDy(authorLayout.fontString, authorLineHeight)}`
     );
-    appendLineWithLinks(tspan, truncatedAuthor, authorLinkMatcher);
+    appendLineWithLinks(tspan, authorLayout.text, authorLayout.linkMatcher);
     authorEl.appendChild(tspan);
-
     parent.appendChild(authorEl);
+  }
+
+  if (showIcon) {
+    parent.appendChild(
+      createMoreMarker(
+        x + width - padding - iconSize,
+        y + iconTop,
+        iconSize,
+        state?.previewedFeature === annotation.id
+      )
+    );
   }
   return shortened;
 }

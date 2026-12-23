@@ -1,9 +1,9 @@
 import { beforeAll, afterAll, beforeEach, expect, describe, it } from "vitest";
 import { BrowserSession, captureScreenshotOnTestEnd } from "./utils";
 
-// A text annotation whose box cuts its content short ends it with a
-// clickable eye icon that opens the full text, and has the full text as a
-// native tooltip.
+// A text annotation whose box shows less than all of its text gets a
+// clickable eye icon in its corner that opens the full text, and has the
+// full text as a native tooltip.
 describe("Shortened text preview", () => {
   const session = new BrowserSession();
   const LONG =
@@ -118,6 +118,77 @@ describe("Shortened text preview", () => {
       color: "rgb(170, 0, 0)",
       background: "rgb(255, 238, 204)"
     });
+  });
+
+  it("puts the marker in the box's bottom-right corner, and makes the card as wide as the box", async () => {
+    await session.page.evaluate((long) => {
+      const text = createText(-150, -40, 260, 50, long + " " + long, {
+        padding: 6
+      } as any);
+      text.id = "cut";
+      editor.add(text);
+    }, LONG);
+    const corner = await session.page.evaluate((marker) => {
+      const box = document
+        .querySelector('[data-annotation="cut"] rect')!
+        .getBoundingClientRect();
+      const icon = document.querySelector(marker)!.getBoundingClientRect();
+      return {
+        right: Math.round(box.right - icon.right),
+        bottom: Math.round(box.bottom - icon.bottom)
+      };
+    }, marker);
+    expect(corner).toEqual({ right: 6, bottom: 6 });
+
+    await session.page.click(marker);
+    const widths = await session.page.evaluate((card) => {
+      const box = document
+        .querySelector('[data-annotation="cut"] rect')!
+        .getBoundingClientRect();
+      return {
+        box: Math.round(box.width),
+        card: Math.round(
+          document.querySelector(card)!.getBoundingClientRect().width
+        )
+      };
+    }, card);
+    expect(widths.card).toBe(widths.box);
+  });
+
+  it("keeps the card's size whatever the zoom", async () => {
+    await addTexts();
+    const measure = async (zoom: number) => {
+      await session.page.evaluate((zoom) => ogma.view.setZoom(zoom), zoom);
+      await session.page.click(marker);
+      const size = await session.page.evaluate((card) => {
+        const el = document.querySelector(card)!;
+        return {
+          width: Math.round(el.getBoundingClientRect().width),
+          font: getComputedStyle(el).fontSize
+        };
+      }, card);
+      await session.page.keyboard.press("Escape");
+      return size;
+    };
+    const atOne = await measure(1);
+    expect(atOne.width).toBe(140);
+    expect(await measure(2)).toEqual(atOne);
+  });
+
+  it("closes the eye while the card is open", async () => {
+    await addTexts();
+    const state = () =>
+      session.page.evaluate(
+        (marker) =>
+          document.querySelector(marker)!.getAttribute("aria-expanded"),
+        marker
+      );
+    expect(await state()).toBe("false");
+    await session.page.click(marker);
+    expect(await state()).toBe("true");
+    await session.page.click(marker);
+    expect(await session.page.$(card)).toBeNull();
+    expect(await state()).toBe("false");
   });
 
   it("closes on a click elsewhere and on Escape, but not on a click inside", async () => {
