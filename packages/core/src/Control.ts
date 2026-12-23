@@ -33,6 +33,7 @@ import { Index } from "./interaction/spatialIndex";
 
 import { Handles } from "./renderer/handles";
 import { Shapes } from "./renderer/shapes";
+import { TextPreview } from "./renderer/textPreview";
 
 import { createStore } from "./store";
 
@@ -100,6 +101,7 @@ export class Control extends EventEmitter<FeatureEvents> {
   private historyManager: HistoryManager;
   private updateManager: UpdateManager;
   private commentManager: CommentManager;
+  private textPreview!: TextPreview;
 
   constructor(ogma: Ogma, options: Partial<ControllerOptions> = {}) {
     super();
@@ -168,6 +170,7 @@ export class Control extends EventEmitter<FeatureEvents> {
   private initializeRenderers() {
     this.renderers.shapes = new Shapes(this.ogma, this.store);
     this.renderers.handles = new Handles(this.ogma, this.store);
+    this.textPreview = new TextPreview(this.ogma, this.store);
   }
 
   private setupEvents() {
@@ -955,6 +958,7 @@ export class Control extends EventEmitter<FeatureEvents> {
       .off(this.onViewChanged)
       .off(this.onLayout);
     this.links.destroy();
+    this.textPreview.destroy();
     Object.values(this.renderers).forEach((r) => r.destroy());
     this.interactions.destroy();
     this.editor.destroy();

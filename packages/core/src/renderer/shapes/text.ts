@@ -14,7 +14,8 @@ import {
   createMarkdownLinkPattern,
   createUrlPattern,
   escapeRegExp,
-  ANNOTATION_LINK_CLASS
+  ANNOTATION_LINK_CLASS,
+  TEXT_MORE_CLASS
 } from "../../utils/rendering";
 
 /**
@@ -99,7 +100,14 @@ export function renderText(
   rect.setAttribute("x", `${x}`);
   rect.setAttribute("y", `${y}`);
 
-  drawContent(annotation, g, x, y, state, isExporting);
+  const shortened = drawContent(annotation, g, x, y, state, isExporting);
+  // The full text as a native tooltip (and accessible name) when the box
+  // shows less than all of it.
+  if (shortened && !isExporting) {
+    const title = createSVGElement<SVGTitleElement>("title");
+    title.textContent = getPlainText(annotation);
+    g.insertBefore(title, g.firstChild);
+  }
 
   // get the SVG transform matrix to rotate the box around its center:
   // When fixedSize is true, apply invZoom to maintain constant screen size
@@ -436,9 +444,39 @@ export function isTextTruncated(
 }
 
 /**
+ * A text annotation's content and author line as plain text: markdown links
+ * as their label. For the native tooltip and the full-text preview's
+ * accessible name.
+ */
+export function getPlainText(annotation: Text): string {
+  // A label's spaces are glued (non-breaking) for wrapping: plain here.
+  const plain = (text: string) =>
+    extractMarkdownLinks(text).measureText.replace(/\u00a0/g, " ");
+  const content = plain(annotation.properties.content || "");
+  const author = annotation.properties.author?.trim();
+  const showAuthor = annotation.properties.style?.showAuthor === true;
+  if (!showAuthor || !author) return content;
+  return `${content}\n— ${plain(author)}`;
+}
+
+/** The clickable "…" that ends shortened content - see TEXT_MORE_CLASS. */
+function createMoreMarker(): SVGTSpanElement {
+  const marker = createSVGElement<SVGTSpanElement>("tspan");
+  marker.setAttribute("class", `${ANNOTATION_LINK_CLASS} ${TEXT_MORE_CLASS}`);
+  marker.setAttribute("role", "button");
+  marker.textContent = "…";
+  const title = createSVGElement<SVGTitleElement>("title");
+  title.textContent = "Show the full text";
+  marker.appendChild(title);
+  return marker;
+}
+
+/**
  * @function draw
  * @param annotation the annotation to draw
  * @param g the group in which the text should be drawn
+ * @returns whether the box shows less than all of the text: content cut
+ * short or too small to draw, or the author line cut short
  */
 function drawContent(
   annotation: Text,
@@ -459,7 +497,7 @@ function drawContent(
     fixedSize = defaultTextStyle.fixedSize
   } = annotation.properties.style || {};
 
-  if (width === height && width === 0) return;
+  if (width === height && width === 0) return false;
 
   const effectiveFontSize = getEffectiveFontSize(fontSize, fontScale);
 
@@ -529,6 +567,7 @@ function drawContent(
     );
 
   const content = annotation.properties.content || "";
+  let shortened = content.length > 0 && contentTooSmall;
 
   if (content.length > 0 && !contentTooSmall) {
     // Markdown links are substituted with their (glued) label before this
@@ -546,11 +585,15 @@ function drawContent(
     const maxLineCount = Math.max(1, Math.floor(maxHeight / lineHeight));
     const visibleLines = lines.slice(0, maxLineCount);
 
-    if (lines.length > maxLineCount && visibleLines.length > 0) {
+    const cut = lines.length > maxLineCount && visibleLines.length > 0;
+    shortened ||= cut;
+    if (cut) {
+      // On screen the "…" is a marker of its own, appended below; an export
+      // has nothing to click, so it keeps a plain one.
       const last = visibleLines[visibleLines.length - 1];
       visibleLines[visibleLines.length - 1] = {
         ...last,
-        text: last.text.trimEnd() + "…"
+        text: last.text.trimEnd() + (isExporting ? "…" : "")
       };
     }
 
@@ -577,6 +620,8 @@ function drawContent(
       tspan.setAttribute("x", "0");
       tspan.setAttribute("y", `${firstDy + i * lineHeight}`);
       appendLineWithLinks(tspan, line.text, linkMatcher);
+      if (cut && !isExporting && i === visibleLines.length - 1)
+        tspan.appendChild(createMoreMarker());
       textEl.appendChild(tspan);
     });
 
@@ -598,6 +643,7 @@ function drawContent(
       authorFontString,
       maxAuthorWidth
     );
+    shortened ||= truncatedAuthor !== authorMeasureText;
 
     const authorEl = createSVGElement<SVGTextElement>("text");
     authorEl.setAttribute("font-size", `${authorFontSize}`);
@@ -624,4 +670,5 @@ function drawContent(
 
     parent.appendChild(authorEl);
   }
+  return shortened;
 }
