@@ -8,8 +8,17 @@ import {
   createMarkdownLinkPattern,
   createUrlPattern
 } from "../utils/rendering";
-import { getBoxCenter, getTextSize } from "../utils/utils";
-import { getPlainText } from "./shapes/text";
+import {
+  getBoxCenter,
+  getEffectiveFontSize,
+  getTextSize
+} from "../utils/utils";
+import { getPlainText, resolveAuthorStyle } from "./shapes/text";
+
+// On-screen font sizes the card keeps to (px), whatever the zoom: it's for
+// reading, unlike a note that is only cut short at this zoom.
+const MIN_FONT_SIZE = 12;
+const MAX_FONT_SIZE = 24;
 
 // Markdown links first (groups 1-2: label, url), then bare URLs (group 3).
 const LINKS_SOURCE = `${createMarkdownLinkPattern().source}|${createUrlPattern().source}`;
@@ -72,15 +81,49 @@ export class TextPreview {
       card.addEventListener(type, (e) => e.stopPropagation())
     );
 
+    // The note's own look, at a readable size.
+    const style = annotation.properties.style || {};
+    const {
+      font = defaultTextStyle.font,
+      fontSize = defaultTextStyle.fontSize,
+      color = defaultTextStyle.color,
+      background = defaultTextStyle.background
+    } = style;
+    const zoom =
+      (style.fixedSize ?? defaultTextStyle.fixedSize)
+        ? 1
+        : this.ogma.view.getZoom();
+    const screenSize = (size: number) =>
+      `${Math.min(Math.max(size * zoom, MIN_FONT_SIZE), MAX_FONT_SIZE)}px`;
+    card.style.fontFamily = font!;
+    card.style.fontSize = screenSize(
+      getEffectiveFontSize(fontSize, style.fontScale)
+    );
+    card.style.fontWeight = style.fontWeight === "bold" ? "bold" : "normal";
+    card.style.color = color!;
+    // A see-through note would leave the card's text over the graph.
+    if (background && background !== "none" && background !== "transparent")
+      card.style.background = background;
+
     const content = document.createElement("div");
     content.className = "ogma-annotation-text-preview-content";
     appendWithLinks(content, annotation.properties.content || "");
     card.appendChild(content);
 
     const author = annotation.properties.author?.trim();
-    if (annotation.properties.style?.showAuthor === true && author) {
+    if (style.showAuthor === true && author) {
+      const authorStyle = resolveAuthorStyle(
+        style.authorStyle,
+        this.store.getState().options.authorStyle
+      );
       const line = document.createElement("div");
       line.className = "ogma-annotation-text-preview-author";
+      line.style.fontFamily = authorStyle.font;
+      line.style.fontSize = screenSize(
+        getEffectiveFontSize(authorStyle.fontSize, undefined)
+      );
+      line.style.fontWeight = authorStyle.fontWeight;
+      line.style.color = authorStyle.color;
       appendWithLinks(line, author);
       card.appendChild(line);
     }

@@ -193,7 +193,7 @@ export const DEFAULT_AUTHOR_STYLE: Required<AuthorLineStyle> = {
  * override wins, then the editor-wide default, then the built-in fallback -
  * so a host that sets only a global `color` still gets the built-in
  * `fontSize` rather than losing it to a whole-object fallback. */
-function resolveAuthorStyle(
+export function resolveAuthorStyle(
   perAnnotation: Partial<AuthorLineStyle> | undefined,
   global: Partial<AuthorLineStyle> | undefined
 ): Required<AuthorLineStyle> {

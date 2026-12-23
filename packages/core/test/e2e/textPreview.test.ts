@@ -90,6 +90,36 @@ describe("Shortened text preview", () => {
     expect(await session.page.$(card)).toBeNull();
   });
 
+  it("shows the full text in the note's own font and colors", async () => {
+    await session.page.evaluate((long) => {
+      const text = createText(-150, -40, 140, 50, long, {
+        font: "serif",
+        fontSize: 16,
+        color: "#aa0000",
+        background: "#ffeecc"
+      } as any);
+      text.id = "cut";
+      editor.add(text);
+    }, LONG);
+    await session.page.click(marker);
+
+    const style = await session.page.evaluate((card) => {
+      const s = getComputedStyle(document.querySelector(card)!);
+      return {
+        font: s.fontFamily,
+        size: s.fontSize,
+        color: s.color,
+        background: s.backgroundColor
+      };
+    }, card);
+    expect(style).toEqual({
+      font: "serif",
+      size: "16px",
+      color: "rgb(170, 0, 0)",
+      background: "rgb(255, 238, 204)"
+    });
+  });
+
   it("closes on a click elsewhere and on Escape, but not on a click inside", async () => {
     await addTexts();
     await session.page.click(marker);
