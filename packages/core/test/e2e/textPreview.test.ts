@@ -2,7 +2,7 @@ import { beforeAll, afterAll, beforeEach, expect, describe, it } from "vitest";
 import { BrowserSession, captureScreenshotOnTestEnd } from "./utils";
 
 // A text annotation whose box cuts its content short ends it with a
-// clickable "…" that opens the full text, and has the full text as a
+// clickable eye icon that opens the full text, and has the full text as a
 // native tooltip.
 describe("Shortened text preview", () => {
   const session = new BrowserSession();

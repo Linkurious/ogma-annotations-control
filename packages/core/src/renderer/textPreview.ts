@@ -25,7 +25,7 @@ const LINKS_SOURCE = `${createMarkdownLinkPattern().source}|${createUrlPattern()
 
 /**
  * The full text of a text annotation whose box cuts it short, in a card
- * below the box: opened by clicking the "…" that ends the shortened text
+ * below the box: opened by clicking the eye icon that ends the shortened text
  * (see TEXT_MORE_CLASS), closed by clicking it again, clicking elsewhere,
  * Escape, or a change to the annotation.
  */

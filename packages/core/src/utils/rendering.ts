@@ -7,7 +7,7 @@
 export const ANNOTATION_LINK_CLASS = "ogma-annotation-link";
 
 /**
- * CSS class of the clickable "…" a text annotation ends with when its
+ * CSS class of the clickable eye icon a text annotation ends with when its
  * content doesn't fit. It also carries ANNOTATION_LINK_CLASS, so a press on
  * it doesn't select, drag or edit the annotation; TextPreview opens the
  * full text on click.

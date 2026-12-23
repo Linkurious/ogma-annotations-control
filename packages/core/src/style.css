@@ -319,15 +319,11 @@ svg text {
   background-color: #f5f5f5;
 }
 
-/* The clickable "…" ending a text annotation that cuts its content short
-   (see TEXT_MORE_CLASS). Also an .ogma-annotation-link, for its color and
-   pointer events. */
-.ogma-annotation-text-more {
-  font-weight: bold;
-}
-
+/* The clickable eye icon ending a text annotation that cuts its content
+   short (see TEXT_MORE_CLASS). Also an .ogma-annotation-link, for its color
+   and pointer events. */
 .ogma-annotation-text-more:hover {
-  text-decoration: underline;
+  opacity: 0.7;
 }
 
 /* The full-text card (TextPreview). The anchor is the element handed to

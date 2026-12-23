@@ -459,15 +459,80 @@ export function getPlainText(annotation: Text): string {
   return `${content}\n— ${plain(author)}`;
 }
 
-/** The clickable "…" that ends shortened content - see TEXT_MORE_CLASS. */
-function createMoreMarker(): SVGTSpanElement {
-  const marker = createSVGElement<SVGTSpanElement>("tspan");
+/** Space between the last words of shortened content and the eye icon,
+ * in ems. */
+const MORE_ICON_GAP = 0.3;
+
+/**
+ * `text` (one wrapped line) cut back to the words that still fit `maxWidth`
+ * once the eye icon, `iconSize` wide, follows them on the same line, with
+ * the width those words take.
+ */
+function fitBeforeMoreMarker(
+  text: string,
+  fontString: string,
+  maxWidth: number,
+  lineHeight: number,
+  iconSize: number
+): { text: string; width: number } {
+  const options = { whiteSpace: "pre-wrap", wordBreak: "normal" } as const;
+  const room = maxWidth - iconSize * (1 + MORE_ICON_GAP);
+  if (room <= 0) return { text: "", width: 0 };
+  const fitted =
+    layoutWithLines(
+      prepareWithSegments(text, fontString, options),
+      room,
+      lineHeight
+    ).lines[0]?.text.trimEnd() ?? "";
+  if (!fitted) return { text: "", width: 0 };
+  const width =
+    layoutWithLines(
+      prepareWithSegments(fitted, fontString, options),
+      Number.MAX_SAFE_INTEGER,
+      lineHeight
+    ).lines[0]?.width ?? 0;
+  return { text: fitted, width };
+}
+
+/**
+ * The clickable eye icon that ends shortened content - see TEXT_MORE_CLASS.
+ * A group of its own rather than a tspan, since a `<text>` can't hold
+ * shapes: `size` square, its top-left corner at (`x`, `y`). It is stroked
+ * in the link color (`currentColor`, set by .ogma-annotation-link), and a
+ * transparent square makes all of it clickable, not just the strokes.
+ */
+function createMoreMarker(x: number, y: number, size: number): SVGGElement {
+  const marker = createSVGElement<SVGGElement>("g");
   marker.setAttribute("class", `${ANNOTATION_LINK_CLASS} ${TEXT_MORE_CLASS}`);
   marker.setAttribute("role", "button");
-  marker.textContent = "…";
+  marker.setAttribute("aria-label", "Show the full text");
+  // Drawn on a 24x24 grid.
+  marker.setAttribute("transform", `translate(${x}, ${y}) scale(${size / 24})`);
+
   const title = createSVGElement<SVGTitleElement>("title");
   title.textContent = "Show the full text";
   marker.appendChild(title);
+
+  const hit = createSVGElement<SVGRectElement>("rect");
+  hit.setAttribute("width", "24");
+  hit.setAttribute("height", "24");
+  hit.setAttribute("fill", "transparent");
+  marker.appendChild(hit);
+
+  const eye = createSVGElement<SVGPathElement>("path");
+  eye.setAttribute("d", "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z");
+  const pupil = createSVGElement<SVGCircleElement>("circle");
+  pupil.setAttribute("cx", "12");
+  pupil.setAttribute("cy", "12");
+  pupil.setAttribute("r", "3");
+  for (const shape of [eye, pupil]) {
+    shape.setAttribute("fill", "none");
+    shape.setAttribute("stroke", "currentColor");
+    shape.setAttribute("stroke-width", "2");
+    shape.setAttribute("stroke-linecap", "round");
+    shape.setAttribute("stroke-linejoin", "round");
+    marker.appendChild(shape);
+  }
   return marker;
 }
 
@@ -587,14 +652,27 @@ function drawContent(
 
     const cut = lines.length > maxLineCount && visibleLines.length > 0;
     shortened ||= cut;
+    // On screen an eye icon ends the last line, so the line gives up the
+    // words it needs; an export has nothing to click, so it keeps a plain "…".
+    let lastLineWidth = 0;
     if (cut) {
-      // On screen the "…" is a marker of its own, appended below; an export
-      // has nothing to click, so it keeps a plain one.
       const last = visibleLines[visibleLines.length - 1];
-      visibleLines[visibleLines.length - 1] = {
-        ...last,
-        text: last.text.trimEnd() + (isExporting ? "…" : "")
-      };
+      if (isExporting) {
+        visibleLines[visibleLines.length - 1] = {
+          ...last,
+          text: last.text.trimEnd() + "…"
+        };
+      } else {
+        const fitted = fitBeforeMoreMarker(
+          last.text,
+          fontString,
+          maxWidth,
+          lineHeight,
+          effectiveFontSize
+        );
+        visibleLines[visibleLines.length - 1] = { ...last, text: fitted.text };
+        lastLineWidth = fitted.width;
+      }
     }
 
     const textEl = createSVGElement<SVGTextElement>("text");
@@ -620,12 +698,24 @@ function drawContent(
       tspan.setAttribute("x", "0");
       tspan.setAttribute("y", `${firstDy + i * lineHeight}`);
       appendLineWithLinks(tspan, line.text, linkMatcher);
-      if (cut && !isExporting && i === visibleLines.length - 1)
-        tspan.appendChild(createMoreMarker());
       textEl.appendChild(tspan);
     });
 
     parent.appendChild(textEl);
+
+    if (cut && !isExporting) {
+      const lastIndex = visibleLines.length - 1;
+      const iconSize = effectiveFontSize;
+      const gap = lastLineWidth ? iconSize * MORE_ICON_GAP : 0;
+      parent.appendChild(
+        createMoreMarker(
+          x + padding + lastLineWidth + gap,
+          // Centered on the last line.
+          y + padding + lastIndex * lineHeight + (lineHeight - iconSize) / 2,
+          iconSize
+        )
+      );
+    }
   }
 
   if (renderAuthorLine && resolvedAuthorStyle) {
