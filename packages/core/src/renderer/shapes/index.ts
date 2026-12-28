@@ -53,6 +53,7 @@ export class Shapes extends Renderer<SVGLayer> {
         features: state.features,
         liveUpdates: state.liveUpdates,
         hoveredFeature: state.hoveredFeature,
+        previewedFeature: state.previewedFeature,
         selectedFeatures: state.selectedFeatures,
         editingFeature: state.editingFeature,
         rotation: state.rotation,
@@ -65,6 +66,7 @@ export class Shapes extends Renderer<SVGLayer> {
             a.features === b.features &&
             a.liveUpdates === b.liveUpdates &&
             a.hoveredFeature === b.hoveredFeature &&
+            a.previewedFeature === b.previewedFeature &&
             a.selectedFeatures === b.selectedFeatures &&
             a.editingFeature === b.editingFeature &&
             a.rotation === b.rotation &&

@@ -318,3 +318,52 @@ svg text {
   background: #f5f5f5;
   background-color: #f5f5f5;
 }
+
+/* The clickable eye icon in the corner of a text annotation that shows
+   less than all of its text (see TEXT_MORE_CLASS). Also an
+   .ogma-annotation-link, for its pointer events, so it doubles that class
+   to win over the link color. */
+.ogma-annotation-link.ogma-annotation-text-more {
+  color: var(--annotation-text-more-color, #8a8a8a);
+}
+
+.ogma-annotation-link.ogma-annotation-text-more:hover {
+  color: var(--annotation-text-more-hover-color, #444);
+}
+
+/* The full-text card (TextPreview). The anchor is the element handed to
+   ogma.layers.addOverlay(): Ogma writes its transform, so it stays
+   zero-size and the card is positioned inside it. Above the context
+   toolbars' 1100. */
+.ogma-annotation-text-preview-anchor {
+  position: relative;
+  width: 0;
+  height: 0;
+  z-index: 1200;
+}
+
+.ogma-annotation-text-preview {
+  position: absolute;
+  left: 0;
+  top: 6px;
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  max-height: 240px;
+  overflow-y: auto;
+  /* Fallbacks: TextPreview sets the note's own look and size. */
+  background: #fff;
+  color: #222;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  font: 13px sans-serif;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  user-select: text;
+}
+
+.ogma-annotation-text-preview-author {
+  margin-top: 6px;
+}
+
+.ogma-annotation-text-preview a:hover {
+  text-decoration: underline;
+}
