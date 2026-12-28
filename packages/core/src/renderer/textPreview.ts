@@ -1,5 +1,5 @@
 import type { Ogma, Overlay, Point } from "@linkurious/ogma";
-import { LAYERS } from "../constants";
+import { LAYERS, TEXT_LINE_HEIGHT } from "../constants";
 import { Store } from "../store";
 import { Id, Text, defaultTextStyle, isText } from "../types";
 import {
@@ -15,13 +15,6 @@ import {
 } from "../utils/utils";
 import { getPlainText, resolveAuthorStyle } from "./shapes/text";
 
-// Font sizes the card keeps to (px), so a note with a tiny or huge font
-// still gets a readable card.
-const MIN_FONT_SIZE = 12;
-const MAX_FONT_SIZE = 24;
-/** The card's narrowest width, in pixels, for very narrow boxes. */
-const MIN_CARD_WIDTH = 120;
-
 // Markdown links first (groups 1-2: label, url), then bare URLs (group 3).
 const LINKS_SOURCE = `${createMarkdownLinkPattern().source}|${createUrlPattern().source}`;
 
@@ -30,6 +23,10 @@ const LINKS_SOURCE = `${createMarkdownLinkPattern().source}|${createUrlPattern()
  * below the box: opened by clicking the eye icon in the corner of the box
  * (see TEXT_MORE_CLASS), closed by clicking it again, clicking elsewhere,
  * Escape, or a change to the annotation.
+ *
+ * The card is laid out in the note's own units - its width, padding, font
+ * sizes - and Ogma scales it with the zoom, as it does the note, unless
+ * the note keeps a fixed size on screen.
  */
 export class TextPreview {
   private anchor: HTMLDivElement;
@@ -85,21 +82,23 @@ export class TextPreview {
       card.addEventListener(type, (e) => e.stopPropagation())
     );
 
-    // The note's own look, at a readable size. Its size at zoom 1, not on
-    // screen: the card keeps one size whatever the zoom.
+    // The note's own look and size.
     const style = annotation.properties.style || {};
     const {
       font = defaultTextStyle.font,
       fontSize = defaultTextStyle.fontSize,
       color = defaultTextStyle.color,
-      background = defaultTextStyle.background
+      background = defaultTextStyle.background,
+      padding = defaultTextStyle.padding,
+      borderRadius = defaultTextStyle.borderRadius,
+      fixedSize = defaultTextStyle.fixedSize
     } = style;
-    const readableSize = (size: number) =>
-      `${Math.min(Math.max(size, MIN_FONT_SIZE), MAX_FONT_SIZE)}px`;
+    card.style.width = `${getTextSize(annotation).width}px`;
+    card.style.padding = `${padding}px`;
+    card.style.borderRadius = `${borderRadius}px`;
+    card.style.lineHeight = `${TEXT_LINE_HEIGHT}`;
     card.style.fontFamily = font!;
-    card.style.fontSize = readableSize(
-      getEffectiveFontSize(fontSize, style.fontScale)
-    );
+    card.style.fontSize = `${getEffectiveFontSize(fontSize, style.fontScale)}px`;
     card.style.fontWeight = style.fontWeight === "bold" ? "bold" : "normal";
     card.style.color = color!;
     // A see-through note would leave the card's text over the graph.
@@ -120,25 +119,19 @@ export class TextPreview {
       const line = document.createElement("div");
       line.className = "ogma-annotation-text-preview-author";
       line.style.fontFamily = authorStyle.font;
-      line.style.fontSize = readableSize(
-        getEffectiveFontSize(authorStyle.fontSize, undefined)
-      );
+      line.style.fontSize = `${getEffectiveFontSize(authorStyle.fontSize, undefined)}px`;
       line.style.fontWeight = authorStyle.fontWeight;
       line.style.color = authorStyle.color;
       appendWithLinks(line, author);
       card.appendChild(line);
     }
 
-    // As wide as the box at zoom 1, down to a readable minimum.
-    const { width } = getTextSize(annotation);
-    card.style.width = `${Math.max(width, MIN_CARD_WIDTH)}px`;
-
     this.anchor.replaceChildren(card);
     this.overlay = this.ogma.layers.addOverlay(
       {
         element: this.anchor,
         position: this.anchorPoint(annotation),
-        scaled: false
+        scaled: !fixedSize
       },
       LAYERS.TOOLBAR
     );

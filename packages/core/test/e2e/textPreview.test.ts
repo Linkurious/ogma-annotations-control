@@ -155,24 +155,29 @@ describe("Shortened text preview", () => {
     expect(widths.card).toBe(widths.box);
   });
 
-  it("keeps the card's size whatever the zoom", async () => {
+  it("scales the card with the note as the view zooms", async () => {
     await addTexts();
-    const measure = async (zoom: number) => {
-      await session.page.evaluate((zoom) => ogma.view.setZoom(zoom), zoom);
-      await session.page.click(marker);
-      const size = await session.page.evaluate((card) => {
-        const el = document.querySelector(card)!;
+    await session.page.click(marker);
+    const measure = () =>
+      session.page.evaluate((card) => {
+        const el = document.querySelector(card)!.getBoundingClientRect();
+        const box = document
+          .querySelector('[data-annotation="cut"] rect')!
+          .getBoundingClientRect();
         return {
-          width: Math.round(el.getBoundingClientRect().width),
-          font: getComputedStyle(el).fontSize
+          box: Math.round(box.width),
+          card: Math.round(el.width),
+          height: Math.round(el.height)
         };
       }, card);
-      await session.page.keyboard.press("Escape");
-      return size;
-    };
-    const atOne = await measure(1);
-    expect(atOne.width).toBe(140);
-    expect(await measure(2)).toEqual(atOne);
+    const atOne = await measure();
+    expect(atOne.card).toBe(140);
+    await session.page.evaluate(() => ogma.view.setZoom(2));
+    const atTwo = await measure();
+    expect(atTwo.card).toBe(atTwo.box);
+    expect(atTwo.card).toBe(280);
+    // The text too, not just the width: the same lines, twice as tall.
+    expect(atTwo.height).toBe(atOne.height * 2);
   });
 
   it("closes the eye while the card is open", async () => {
